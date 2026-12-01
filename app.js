@@ -123,6 +123,7 @@
         st.srsVer = 1;
         migrated = true;
       }
+      st.showPro = false;   /* 「含掌握词」仅作临时查看，重启/刷新恢复默认移出 */
       return {
         marks: marks,
         today: obj.today || def.today,
@@ -964,9 +965,8 @@
 
     var n = cards.length;
     var cnt = stage.querySelector('[data-k="count"]');
-    var stL = isReview ? null : lessonStats(state.lesson);
     if (cnt) {
-      cnt.textContent = (state.idx + 1) + ' / ' + n + ((stL && stL.pro) ? '（' + stL.pro + ' 词已掌握移出）' : '');
+      cnt.textContent = (state.idx + 1) + ' / ' + n + (isReview ? '' : studyProHint(state.lesson));
     }
     var bar = stage.querySelector('[data-k="bar"]');
     if (bar) bar.style.width = Math.round((state.idx / n) * 100) + '%';
@@ -992,6 +992,15 @@
     } else {
       render();
     }
+  }
+
+  function studyProHint(lesson) {
+    var pro = 0;
+    segWords(lesson, segSel(lesson)).forEach(function (w) {
+      if (lvOf(w) >= LV_MAX) pro++;
+    });
+    if (!pro) return '';
+    return store.settings.showPro ? '（含 ' + pro + ' 词已掌握）' : '（' + pro + ' 词掌握被移出）';
   }
 
   function viewStudy() {
@@ -1046,12 +1055,11 @@
     var cur = cards[state.idx];
     var pct = Math.round((state.idx / cards.length) * 100);
     var hideKanji = store.settings.hideKanji;
-    var stL = isReview ? null : lessonStats(state.lesson);
 
     var head = isReview
       ? '<div class="study-head"><div class="prog"><div class="prog-top"><b>' + (isPro ? '掌握复习' : '待巩固') + '</b><span data-k="count">' + (state.idx + 1) + ' / ' + cards.length + '</span></div>'
       : '<div class="study-head"><div class="prog"><div class="prog-top"><b>第 ' + state.lesson + ' 课 · ' + esc(META[state.lesson] || '') + '</b><span data-k="count">' + (state.idx + 1) + ' / ' + cards.length +
-        (stL.pro ? '（' + stL.pro + ' 词掌握被移出）' : '') + '</span></div>';
+        studyProHint(state.lesson) + '</span></div>';
 
     head += '<div class="track"><em data-k="bar" style="width:' + pct + '%"></em></div></div>' +
       '<div class="toggles">' +
@@ -2101,7 +2109,9 @@
   function selectLesson(n, mode) {
     savePos();                       /* 保存当前课位置 */
     state.lesson = n;
-    store.last = n; saveStore();
+    store.last = n;
+    store.settings.showPro = false;  /* 切课恢复默认移出掌握词 */
+    saveStore();
     state.deckSig = null;
     state.quiz = null;
     state.flipped = false;           /* 位置由 ensureDeck 按存档恢复 */
@@ -2179,7 +2189,12 @@
       toast('「' + word[0] + '」今天已加过分，明天再判「记住」才加分');
     }
     state.flipped = false;
-    state.idx++;
+    if (state.mode === 'study' && !store.settings.showPro && res && res.lv >= LV_MAX) {
+      /* 学习中标记掌握后即时移出当前队列，后续卡片自动前移 */
+      state.deck.splice(state.idx, 1);
+    } else {
+      state.idx++;
+    }
     if (state.mode === 'study') savePos();
     renderCard(true);          /* 判级后刷新侧栏 */
   }
@@ -2450,8 +2465,9 @@
       }
       if (m === 'quiz' && state.lesson) state.quiz = buildQuiz(state.lesson);
       if (m === 'study' && state.lesson) {
-        /* 从复习切回学习时恢复本课上次位置 */
+        /* 切回学习时按最新掌握状态重建队列并恢复位置 */
         state.flipped = false;
+        if (state.mode !== 'study') state.deckSig = null;
         if (state.mode === 'review') state.idx = resumeIdx(DATA[state.lesson] || []);
       }
       state.query = '';
@@ -2488,6 +2504,7 @@
     if (t.closest('#restartBtn')) {
       state.idx = 0;
       state.flipped = false;
+      state.deckSig = null;
       if (store.pos) delete store.pos[state.lesson];
       saveStore();
       render();
@@ -2523,9 +2540,8 @@
       return;
     }
     if (t.closest('#showProBtn')) {
-      /* 临时将掌握词加回卡片队列 */
+      /* 临时将掌握词加回卡片队列，不持久化到设置 */
       store.settings.showPro = true;
-      saveStore();
       state.deckSig = null;
       render();
       return;
@@ -2548,10 +2564,13 @@
         }
       }
       state.idx = 0; state.flipped = false;
-      /* 重新一轮从头开始，清除旧位置 */
-      if (state.mode !== 'review' && store.pos && store.pos[state.lesson]) {
-        delete store.pos[state.lesson];
-        saveStore();
+      /* 重新一轮从头开始，重建队列并清除旧位置 */
+      if (state.mode !== 'review') {
+        state.deckSig = null;
+        if (store.pos && store.pos[state.lesson]) {
+          delete store.pos[state.lesson];
+          saveStore();
+        }
       }
       render();
       return;
