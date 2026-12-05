@@ -985,6 +985,33 @@ button{font-family:inherit}
 .prefs-body{display:flex;flex-direction:column;gap:18px;margin-top:16px;padding-top:14px;border-top:1px solid var(--rule-2)}
 .prefs-sec>b{display:block;font-size:13px;font-weight:600;color:var(--ink);margin-bottom:8px}
 
+/* ---------- 专项训练（数字听写 / 生活场景 / 外来语） ---------- */
+.sp-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;max-width:720px;margin:0 auto 14px}
+.sp-chips{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.num-input-box{margin:16px auto 0;max-width:340px}
+.num-input{
+  width:100%;height:46px;padding:0 16px;border-radius:var(--r-sm);border:1px solid var(--ctl-edge);
+  background:var(--ctl-fill);color:var(--ink);font-size:18px;text-align:center;outline:none;
+  transition:border-color .25s,background-color .25s;
+}
+.num-input:focus{border-color:var(--ink);background:#fff}
+.num-input.ok{border-color:var(--green);background:var(--green-soft);color:var(--green)}
+.num-input.no{border-color:var(--red);background:rgba(172,68,54,.08);color:var(--red)}
+.sp-scenes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:0 0 16px}
+.sp-scard{
+  display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:12px 14px;
+  border-radius:var(--r-sm);border:1px solid var(--ctl-edge);background:var(--glass-bg);
+  cursor:pointer;text-align:left;transition:border-color .25s,background-color .25s;
+}
+.sp-scard:hover{border-color:var(--ctl-edge-hi);background:var(--glass-strong)}
+.sp-scard.on{background:var(--ink);border-color:var(--ink);color:#fff}
+.sp-scard b{font-size:13.5px;font-weight:600}
+.sp-scard span{font-size:11.5px;opacity:.75}
+.wl-tip{font-size:11.5px;color:var(--muted);margin-top:2px;opacity:.85}
+@media(max-width:600px){
+  .sp-scenes{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+
 /* ---------- 盲听连播 / 磨耳朵浮条 ---------- */
 .blind-bar{
   max-width:720px;margin:0 auto 18px;padding:14px 18px;

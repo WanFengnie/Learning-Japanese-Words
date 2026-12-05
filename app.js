@@ -834,7 +834,20 @@
     cardShownAt: 0,       /* 当前卡片展示时间戳 */
     deckRetries: {},      /* 学习卡片本轮回炉计数 */
     reviewRetries: {},    /* 复习卡片本轮回炉计数 */
-    blind: null           /* 磨耳朵盲听连播状态 */
+    blind: null,          /* 磨耳朵盲听连播状态 */
+    specialTab: 'num',    /* 专项训练子标签：num / scene / kata */
+    numCat: 'all',        /* 数字听写类别：all / num / yen / date / time / counter */
+    numMode: 'input',     /* 数字听写作答方式：input / choice */
+    numCur: null,         /* 当前数字听写题目 */
+    numStat: { n: 0, ok: 0, streak: 0, totalMs: 0 },
+    sceneId: 'konbini',   /* 当前生活场景 ID */
+    scenePhase: 'list',   /* 生活场景练法：list / card / quiz */
+    sceneDeck: null,
+    sceneQuiz: null,
+    kataFilter: 'all',    /* 外来语筛选：all / up / mid / hi / unlearned */
+    kataPhase: 'quiz',    /* 外来语练法：list / card / quiz */
+    kataDeck: null,
+    kataQuiz: null
   };
 
   /* ---------- 侧栏 ---------- */
@@ -894,6 +907,7 @@
   /* ---------- 顶栏 ---------- */
   function activeNavId() {
     if (state.mode === 'home') return 'home';
+    if (state.mode === 'special') return 'special';
     if (state.mode === 'review') return state.reviewScope === 'pro' ? 'review' : 'weak';
     return 'lesson';
   }
@@ -904,7 +918,7 @@
       : '<b>' + label + '</b>';
 
     var curNav = activeNavId();
-    var navs = [['home', '首页'], ['lesson', '课程学习'], ['weak', '错词本'], ['review', '到期复习']];
+    var navs = [['home', '首页'], ['lesson', '课程学习'], ['weak', '错词本'], ['review', '到期复习'], ['special', '专项训练']];
     $('#modes').innerHTML = navs.map(function (m) {
       return '<button data-nav="' + m[0] + '" class="' + (curNav === m[0] ? 'on' : '') + '">' + m[1] + '</button>';
     }).join('');
@@ -935,6 +949,7 @@
     if (state.mode === 'study') { stage.innerHTML = pre + lessonSubNav('study') + viewStudy(); return; }
     if (state.mode === 'quiz') { stage.innerHTML = pre + lessonSubNav('quiz') + viewQuiz(); return; }
     if (state.mode === 'list') { stage.innerHTML = pre + lessonSubNav('list') + viewList(); return; }
+    if (state.mode === 'special') { stage.innerHTML = pre + viewSpecial(); return; }
     if (state.mode === 'review') {
       stage.innerHTML = pre + (state.reviewPhase === 'card' ? viewStudy()
         : (state.reviewPhase === 'list' ? viewReviewList() : viewReviewQuiz()));
@@ -2298,11 +2313,20 @@
     syncKanaFill();
     markBankUsed();
   }
+  function activeQuizSess() {
+    if (state.mode === 'review') return state.rquiz;
+    if (state.mode === 'special') {
+      if (state.specialTab === 'scene' && state.scenePhase === 'quiz') return state.sceneQuiz;
+      if (state.specialTab === 'kata' && state.kataPhase === 'quiz') return state.kataQuiz;
+      return null;
+    }
+    return state.mode === 'quiz' ? state.quiz : null;
+  }
   /* 提交输入答案：与选项作答同一计分路径 */
   function submitKana() {
     var inp = $('#kanaInput');
     if (!inp) return;
-    var sess = state.mode === 'review' ? state.rquiz : state.quiz;
+    var sess = activeQuizSess();
     if (!sess || !sess.qs) return;
     var cur = sess.qs[sess.i];
     if (!cur || (cur.picked !== null && cur.picked !== undefined)) return;
@@ -2510,6 +2534,369 @@
     return '<div class="search-res"><p class="section-title">「' + esc(state.query) + '」命中 ' + hits.length + ' 条（点击进入对应课次）</p><div class="word-list">' + rows + '</div></div>';
   }
 
+  /* ---------- 专项训练：数字听写 / 生活场景 / 外来语 ---------- */
+  var JP_D = ['', 'いち', 'に', 'さん', 'よん', 'ご', 'ろく', 'なな', 'はち', 'きゅう'];
+  function jpNumUnder10000(n) {
+    if (n === 0) return 'ぜろ';
+    var s = '';
+    var th = Math.floor(n / 1000); n %= 1000;
+    if (th) s += (th === 1 ? 'せん' : th === 3 ? 'さんぜん' : th === 8 ? 'はっせん' : JP_D[th] + 'せん');
+    var hu = Math.floor(n / 100); n %= 100;
+    if (hu) s += (hu === 1 ? 'ひゃく' : hu === 3 ? 'さんびゃく' : hu === 6 ? 'ろっぴゃく' : hu === 8 ? 'はっぴゃく' : JP_D[hu] + 'ひゃく');
+    var te = Math.floor(n / 10); n %= 10;
+    if (te) s += (te === 1 ? 'じゅう' : JP_D[te] + 'じゅう');
+    if (n) s += JP_D[n];
+    return s;
+  }
+  function jpNum(n) {
+    if (n === 0) return 'ぜろ';
+    var man = Math.floor(n / 10000), rest = n % 10000;
+    return (man ? jpNumUnder10000(man) + 'まん' : '') + (rest ? jpNumUnder10000(rest) : '');
+  }
+  var JP_MONTHS = ['', 'いちがつ', 'にがつ', 'さんがつ', 'しがつ', 'ごがつ', 'ろくがつ', 'しちがつ', 'はちがつ', 'くがつ', 'じゅうがつ', 'じゅういちがつ', 'じゅうにがつ'];
+  var JP_DAYS = {
+    1:'ついたち',2:'ふつか',3:'みっか',4:'よっか',5:'いつか',6:'むいか',7:'なのか',8:'ようか',9:'ここのか',10:'とおか',
+    14:'じゅうよっか',20:'はつか',24:'にじゅうよっか'
+  };
+  function jpDay(d) { return JP_DAYS[d] || (jpNumUnder10000(d) + 'にち'); }
+  var JP_HOURS = ['', 'いちじ', 'にじ', 'さんじ', 'よじ', 'ごじ', 'ろくじ', 'しちじ', 'はちじ', 'くじ', 'じゅうじ', 'じゅういちじ', 'じゅうにじ'];
+  var JP_MINS = { 1:'いっぷん', 3:'さんぷん', 4:'よんぷん', 6:'ろっぷん', 8:'はっぷん', 10:'じゅっぷん' };
+  function jpMin(m) {
+    if (!m) return '';
+    if (m <= 10) return JP_MINS[m] || (JP_D[m] + 'ふん');
+    var te = Math.floor(m / 10), u = m % 10;
+    if (u === 0) return (te === 1 ? 'じゅっぷん' : JP_D[te] + 'じゅっぷん');
+    return (te === 1 ? 'じゅう' : JP_D[te] + 'じゅう') + (JP_MINS[u] || (JP_D[u] + 'ふん'));
+  }
+  function randInt(a, b) { return a + Math.floor(Math.random() * (b - a + 1)); }
+  function genNumItem(cat) {
+    var cats = ['num', 'yen', 'date', 'time', 'counter'];
+    var c = (cat && cat !== 'all') ? cat : cats[randInt(0, cats.length - 1)];
+    var label = '', tts = '', display = '', accepts = [], hint = '', dis = [];
+    if (c === 'num') {
+      var poolN = [randInt(11, 99), randInt(100, 999), randInt(1000, 9999), [300, 600, 800, 3000, 8000, 12500, 34800][randInt(0, 6)]];
+      var n = poolN[randInt(0, poolN.length - 1)];
+      label = '数字'; tts = jpNum(n); display = String(n);
+      accepts = [String(n)]; hint = '输入阿拉伯数字，如 3800';
+      dis = [n + 100, Math.max(1, n - 10), n * 10, n + 200].map(function (x) { return String(x); });
+    } else if (c === 'yen') {
+      var yenPool = [108, 150, 298, 380, 490, 650, 880, 1280, 1480, 1980, 2400, 3200, 3980, 4800, 6500, 8400, 12800, 29800];
+      var y = Math.random() < 0.6 ? yenPool[randInt(0, yenPool.length - 1)] : randInt(1, 95) * 100 + [0, 50, 80][randInt(0, 2)];
+      label = '金额'; tts = jpNum(y) + 'えん'; display = y.toLocaleString() + ' 円';
+      accepts = [String(y), y + '円', y + '元']; hint = '输入金额数字即可，如 1480';
+      dis = [y + 100, Math.max(10, y - 100), y + 1000, Math.round(y / 10) * 10 + 50].map(function (x) { return x.toLocaleString() + ' 円'; });
+    } else if (c === 'date') {
+      var m = randInt(1, 12);
+      var specialDays = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 14, 20, 24, randInt(11, 28)];
+      var d = specialDays[randInt(0, specialDays.length - 1)];
+      label = '日期'; tts = JP_MONTHS[m] + jpDay(d); display = m + '月' + d + '日';
+      accepts = [m + '/' + d, m + '-' + d, m + '.' + d, m + '月' + d + '日', m + '月' + d];
+      hint = '输入 月/日，如 4/8';
+      dis = [
+        (m === 4 ? 7 : 4) + '月' + d + '日',
+        m + '月' + (d === 4 ? 8 : d === 8 ? 4 : Math.min(28, d + 1)) + '日',
+        (m === 7 ? 9 : 7) + '月' + d + '日',
+        d <= 12 ? (d + '月' + m + '日') : (m + '月' + Math.max(1, d - 2) + '日')
+      ];
+    } else if (c === 'time') {
+      var h = randInt(1, 12);
+      var mins = [0, 5, 10, 15, 20, 30, 40, 45, 50];
+      var mm = mins[randInt(0, mins.length - 1)];
+      var mStr = pad2(mm);
+      label = '时间'; tts = JP_HOURS[h] + jpMin(mm); display = h + ':' + mStr;
+      accepts = [h + ':' + mStr, h + '点' + mm, h + '点' + mm + '分', mm === 0 ? String(h) : h + ':' + mm];
+      if (mm === 0) accepts.push(h + '点', h + '时');
+      hint = '输入 时:分，如 9:30 或 4:00';
+      dis = [
+        (h === 4 ? 7 : 4) + ':' + mStr,
+        h + ':' + pad2((mm + 15) % 60),
+        (h === 9 ? 7 : 9) + ':' + mStr,
+        h + ':' + pad2((mm + 30) % 60)
+      ];
+    } else {
+      var sub = randInt(0, 2);
+      if (sub === 0) {
+        var pn = randInt(1, 10);
+        var pKana = ['', 'ひとり', 'ふたり', 'さんにん', 'よにん', 'ごにん', 'ろくにん', 'しちにん', 'はちにん', 'きゅうにん', 'じゅうにん'][pn];
+        label = '人数'; tts = pKana; display = pn + '人';
+        accepts = [String(pn), pn + '人']; hint = '输入数字即可，如 2';
+        dis = [1, 2, 4, 7].filter(function (x) { return x !== pn; }).concat([pn + 1]).slice(0, 4).map(function (x) { return x + '人'; });
+      } else if (sub === 1) {
+        var fn = randInt(1, 10);
+        var fKana = ['', 'いっかい', 'にかい', 'さんがい', 'よんかい', 'ごかい', 'ろっかい', 'ななかい', 'はっかい', 'きゅうかい', 'じゅっかい'][fn];
+        label = '楼层'; tts = fKana; display = fn + '楼 (' + fn + '階)';
+        accepts = [String(fn), fn + '楼', fn + '层', fn + '階']; hint = '输入数字即可，如 3';
+        dis = [1, 3, 6, 8].filter(function (x) { return x !== fn; }).concat([fn + 2]).slice(0, 4).map(function (x) { return x + '楼 (' + x + '階)'; });
+      } else {
+        var gn = randInt(1, 10);
+        var gKana = ['', 'ひとつ', 'ふたつ', 'みっつ', 'よっつ', 'いつつ', 'むっつ', 'ななつ', 'やっつ', 'ここのつ', 'とお'][gn];
+        label = '数量'; tts = gKana; display = gn + '个';
+        accepts = [String(gn), gn + '个']; hint = '输入数字即可，如 4';
+        dis = [2, 4, 6, 8].filter(function (x) { return x !== gn; }).concat([gn + 1]).slice(0, 4).map(function (x) { return x + '个'; });
+      }
+    }
+    var opts = [display];
+    dis.forEach(function (x) { if (opts.length < 4 && opts.indexOf(x) < 0) opts.push(x); });
+    while (opts.length < 4) opts.push(display + ' ');
+    opts = shuffle(opts);
+    return {
+      cat: c, label: label, tts: tts, display: display, accepts: accepts, hint: hint,
+      opts: opts, answer: opts.indexOf(display), picked: null, inputVal: '', correct: false,
+      shownAt: Date.now(), elapsed: 0
+    };
+  }
+  function normNumStr(s) {
+    return String(s || '').trim()
+      .replace(/[０-９]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 65248); })
+      .replace(/[：]/g, ':').replace(/[／]/g, '/').replace(/[,，\s]/g, '').toLowerCase();
+  }
+  function nextNumQuestion(autoPlay) {
+    state.numCur = genNumItem(state.numCat);
+    render();
+    if (autoPlay !== false) speak(state.numCur.tts);
+    setTimeout(function () { var inp = document.getElementById('numInput'); if (inp) inp.focus(); }, 20);
+  }
+  function settleNumAnswer(ok, inputText) {
+    var cur = state.numCur;
+    if (!cur || cur.picked !== null) return;
+    cur.picked = inputText;
+    cur.correct = ok;
+    cur.elapsed = elapsedMs(cur.shownAt) || (Date.now() - cur.shownAt);
+    state.numStat.n++;
+    if (ok) { state.numStat.ok++; state.numStat.streak++; }
+    else { state.numStat.streak = 0; }
+    if (cur.elapsed > 0 && cur.elapsed < 30000) state.numStat.totalMs += cur.elapsed;
+    render();
+  }
+  function viewSpecialNum() {
+    if (!state.numCur) {
+      state.numCur = genNumItem(state.numCat);
+      setTimeout(function () { if (state.numCur) speak(state.numCur.tts); }, 40);
+    }
+    var cur = state.numCur, st = state.numStat;
+    var cats = [['all', '全部随机'], ['num', '数字'], ['yen', '金额'], ['date', '日期'], ['time', '时间'], ['counter', '量词(人/楼/个)']];
+    var bar = '<div class="sp-bar">' +
+      '<div class="sp-chips">' + cats.map(function (x) {
+        return '<button class="chip ' + (state.numCat === x[0] ? 'on' : '') + '" data-numcat="' + x[0] + '">' + x[1] + '</button>';
+      }).join('') + '</div>' +
+      '<div class="sp-chips">' +
+      '<button class="chip ' + (state.numMode === 'input' ? 'on' : '') + '" data-nummode="input">听写输入</button>' +
+      '<button class="chip ' + (state.numMode === 'choice' ? 'on' : '') + '" data-nummode="choice">四选一</button>' +
+      '</div></div>';
+
+    var avg = st.n ? (st.totalMs / st.n / 1000).toFixed(1) + 's' : '--';
+    var rate = st.n ? Math.round((st.ok / st.n) * 100) + '%' : '--';
+    var statRow = '<div class="quiz-head"><span>已练 ' + st.n + ' 题 · 正确率 ' + rate + ' · 连胜 ' + st.streak + ' · 平均反应 ' + avg + '</span>' +
+      '<span class="q-badge">' + cur.label + '</span></div>';
+
+    var revealed = cur.picked !== null;
+    var bodyHtml = '';
+    if (state.numMode === 'input') {
+      bodyHtml = '<div class="num-input-box">' +
+        '<input class="num-input ' + (revealed ? (cur.correct ? 'ok' : 'no') : '') + '" id="numInput" type="text" autocomplete="off" placeholder="' + esc(cur.hint) + '" value="' + esc(cur.inputVal || '') + '"' + (revealed ? ' disabled' : '') + '>' +
+        '</div>';
+    } else {
+      bodyHtml = '<div class="opts">' + cur.opts.map(function (o, i) {
+        var cls = 'opt';
+        if (revealed) {
+          if (i === cur.answer) cls += ' right';
+          else if (i === cur.picked) cls += ' wrong';
+          cls += ' done';
+        }
+        return '<button class="' + cls + '" data-numopt="' + i + '"><span class="idx">' + 'ABCD'[i] + '</span><span>' + esc(o) + '</span></button>';
+      }).join('') + '</div>';
+    }
+
+    var fb = '';
+    if (revealed) {
+      var sec = (cur.elapsed / 1000).toFixed(1) + 's';
+      fb = cur.correct
+        ? '正确（' + sec + '）· ' + esc(cur.display) + ' [' + esc(cur.tts) + ']'
+        : '答案：' + esc(cur.display) + ' [' + esc(cur.tts) + ']';
+    }
+
+    return '<div class="quiz">' + bar + statRow +
+      '<div class="q-card">' +
+      '<button class="q-play" id="numPlayBtn"><span>♪</span><b>点击重听</b></button>' +
+      '<div class="q-tip">' + (revealed ? esc(cur.tts) : '听发音，快速反应作答') + '</div>' +
+      bodyHtml +
+      '<div class="quiz-foot"><div class="feedback ' + (revealed ? (cur.correct ? 'ok' : 'no') : '') + '">' + fb + '</div>' +
+      (revealed ? '<button class="btn dark" id="numNextBtn">下一题</button>'
+        : (state.numMode === 'input' ? '<button class="btn dark" id="numSubmitBtn">提交</button>' : '')) +
+      '</div></div>' +
+      '<div class="kbd-hint"><kbd>Enter</kbd> 提交/下一题 · <kbd>S</kbd>/<kbd>R</kbd> 重听' + (state.numMode === 'choice' ? ' · <kbd>1</kbd>-<kbd>4</kbd> 选择' : '') + '</div></div>';
+  }
+
+  /* 片假名外来语池提取（自动从 DATA 筛选纯片假名词条，去重） */
+  var kataCache = null;
+  function allKataWords() {
+    if (kataCache) return kataCache;
+    var out = [], seen = {};
+    Object.keys(DATA).forEach(function (k) {
+      var n = +k;
+      (DATA[k] || []).forEach(function (w, i) {
+        if (!/^[\u30A1-\u30F6ー・]+$/.test(w[0] || '')) return;
+        var key = keyOf(w);
+        if (seen[key]) return;
+        seen[key] = 1;
+        out.push({ lesson: n, w: w, i: i, pro: false });
+      });
+    });
+    kataCache = out;
+    return out;
+  }
+  function kataPoolFiltered() {
+    var all = allKataWords(), f = state.kataFilter || 'all';
+    if (f === 'up') return all.filter(function (c) { return c.lesson <= 48; });
+    if (f === 'mid') return all.filter(function (c) { return c.lesson >= 49 && c.lesson <= 80; });
+    if (f === 'hi') return all.filter(function (c) { return c.lesson >= 81; });
+    if (f === 'unlearned') return all.filter(function (c) { return lvOf(c.w) < LV_MAX; });
+    return all;
+  }
+  function activeSceneObj() {
+    var list = (typeof LIFE_SCENES !== 'undefined') ? LIFE_SCENES : [];
+    return list.filter(function (s) { return s.id === state.sceneId; })[0] || list[0] || { id: '', name: '生活场景', desc: '', words: [] };
+  }
+  function buildSpecialQuiz(cards, isKata) {
+    if (!cards.length) return { qs: [], i: 0, score: 0, proCount: 0, wrong: [], stat: {}, total: {} };
+    var picked = shuffle(cards.slice()).slice(0, quizQn(cards.length));
+    var words = picked.map(function (c) { return c.w; });
+    var types = isKata
+      ? QUIZ_TYPES.filter(function (t) { return !t.needKanji && (t.id !== 'listen' || ('speechSynthesis' in window)); })
+      : activeTypesByWords(words);
+    var lessonMap = {};
+    picked.forEach(function (c) { lessonMap[keyOf(c.w)] = c.lesson || 1; });
+    var qs = composeQuiz(words, types, function (w, tid) {
+      /* 优先从同专项池里抽同词性干扰项，不够再补充全库 */
+      var local = words.filter(function (x) { return x !== w && x[3] !== w[3] && x[0] !== w[0]; });
+      return sortByConfuse(local, w, tid).concat(distractorWords(w, tid));
+    }, function (w) { return lessonMap[keyOf(w)] || 1; }, true);
+    spokenKey = '';
+    return { qs: qs, i: 0, score: 0, proCount: 0, wrong: [], stat: {}, total: wordTotals(qs) };
+  }
+  function viewSpecialPool(kind) {
+    var isScene = (kind === 'scene');
+    var phase = isScene ? state.scenePhase : state.kataPhase;
+    var cards = [], headBar = '', title = '';
+
+    if (isScene) {
+      var listS = (typeof LIFE_SCENES !== 'undefined') ? LIFE_SCENES : [];
+      var curS = activeSceneObj();
+      title = curS.name;
+      cards = curS.words.map(function (w, i) { return { lesson: 0, w: w, i: i, pro: false }; });
+      headBar = '<div class="sp-scenes">' + listS.map(function (sc) {
+        var doneN = sc.words.filter(function (w) { return lvOf(w) >= LV_MAX; }).length;
+        return '<button class="sp-scard ' + (sc.id === curS.id ? 'on' : '') + '" data-scene="' + sc.id + '">' +
+          '<b>' + esc(sc.name) + '</b><span>' + doneN + '/' + sc.words.length + ' 掌握</span></button>';
+      }).join('') + '</div>';
+    } else {
+      title = '片假名外来语';
+      cards = kataPoolFiltered();
+      var filters = [['all', '全部'], ['unlearned', '未掌握'], ['up', '初级'], ['mid', '中级'], ['hi', '高级']];
+      headBar = '<div class="sp-bar"><div class="sp-chips">' + filters.map(function (f) {
+        return '<button class="chip ' + (state.kataFilter === f[0] ? 'on' : '') + '" data-kataf="' + f[0] + '">' + f[1] + '</button>';
+      }).join('') + '</div><span class="head-cnt">共 ' + cards.length + ' 词</span></div>';
+    }
+
+    var modeBar = '<div class="rev-mode"><div class="rev-actions">' +
+      '<button data-spphase="list" class="' + (phase === 'list' ? 'on' : '') + '">词表</button>' +
+      '<button data-spphase="card" class="' + (phase === 'card' ? 'on' : '') + '">单词卡</button>' +
+      '<button data-spphase="quiz" class="' + (phase === 'quiz' ? 'on' : '') + '">测验</button>' +
+      '<button id="spBlindBtn">盲听连播</button>' +
+      '</div></div>';
+
+    if (!cards.length) {
+      return '<div class="review-wrap">' + headBar + modeBar + '<div class="empty"><b>当前筛选下暂无词条</b></div></div>';
+    }
+
+    if (phase === 'list') {
+      var rows = cards.map(function (c, idx) {
+        var w = c.w, lv = lvOf(w), kj = hasKanji(w);
+        var tip = w[4] ? '<div class="wl-tip">' + esc(w[4]) + '</div>' : '';
+        return '<div class="wl-row" data-spword="' + idx + '">' +
+          '<span class="wl-idx">' + (c.lesson || (idx + 1)) + '</span>' +
+          '<span class="wl-main"><span class="wl-kana">' + esc(w[0]) + (kj ? '<em>' + esc(w[1]) + '</em>' : '') + '</span>' +
+          '<div class="wl-mean">' + esc(w[3]) + '</div>' + tip + '</span>' +
+          '<span class="wl-pos">' + esc(w[2] || '') + '</span>' +
+          '<span class="dot lv' + lv + '" title="' + ['未学习', '忘记', '模糊', '掌握'][lv] + '"></span>' +
+          '</div>';
+      }).join('');
+      return '<div class="review-wrap">' + headBar + modeBar + '<div class="word-list">' + rows + '</div></div>';
+    }
+
+    if (phase === 'card') {
+      var deckKey = isScene ? 'sceneDeck' : 'kataDeck';
+      if (!state[deckKey] || !state[deckKey].length) {
+        state[deckKey] = cards.slice();
+        state.idx = 0; state.flipped = false;
+      }
+      var dk = state[deckKey];
+      if (state.idx >= dk.length) {
+        return '<div class="review-wrap">' + headBar + modeBar +
+          '<div class="result"><div class="score">' + dk.length + '<small> / 张</small></div>' +
+          '<p>' + esc(title) + ' 单词卡已完成一轮</p>' +
+          '<div class="continue-row" style="justify-content:center;margin-top:22px">' +
+          '<button class="btn primary" id="spCardAgain">再来一轮</button>' +
+          '<button class="btn" data-spphase="quiz">开始测验</button></div></div></div>';
+      }
+      var curC = dk[state.idx];
+      if (!state.cardShownAt) state.cardShownAt = Date.now();
+      var pct = Math.round((state.idx / dk.length) * 100);
+      return '<div class="review-wrap">' + headBar + modeBar +
+        '<div class="study"><div class="study-head"><div class="prog"><div class="prog-top"><b>' + esc(title) + '</b><span data-k="count">' + (state.idx + 1) + ' / ' + dk.length + '</span></div>' +
+        '<div class="track"><em data-k="bar" style="width:' + pct + '%"></em></div></div></div>' +
+        '<div class="card-scene"><button class="arrow card-nav prev" id="prevBtn"' + (state.idx === 0 ? ' disabled' : '') + '>‹</button>' +
+        '<div class="card ' + (state.flipped ? 'flipped' : '') + '" id="theCard">' + cardFacesHTML(curC) + '</div>' +
+        '<button class="arrow card-nav next" id="nextBtn">›</button></div>' +
+        '<div class="judge"><button class="j1" data-lv="1" data-k="j1">忘记<small>1</small></button>' +
+        '<button class="j2" data-lv="2">模糊<small>2</small></button>' +
+        '<button class="j3" data-lv="3" data-k="j3">掌握<small>3</small></button></div>' +
+        '<div class="kbd-hint"><kbd>空格</kbd>/<kbd>F</kbd> 翻转 · <kbd>←</kbd><kbd>→</kbd> 切换 · <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> 标记 · <kbd>S</kbd>/<kbd>R</kbd> 发音</div></div></div>';
+    }
+
+    var qKey = isScene ? 'sceneQuiz' : 'kataQuiz';
+    if (!state[qKey]) state[qKey] = buildSpecialQuiz(cards, !isScene);
+    var q = state[qKey];
+    if (q.i >= q.qs.length) {
+      return '<div class="review-wrap">' + headBar + modeBar +
+        '<div class="q-card result"><div class="score">' + q.score + '<small> / ' + q.qs.length + '</small></div>' +
+        '<p>' + esc(title) + ' 测验完成</p>' +
+        wrongListHtml(q.wrong) +
+        '<div class="continue-row" style="justify-content:center;margin-top:22px">' +
+        '<button class="btn primary" id="spQuizAgain">再来一轮</button></div></div></div>';
+    }
+    var cur = q.qs[q.i], tm = typeMeta(cur.type), revealed = (cur.picked !== null && cur.picked !== undefined);
+    if (!revealed && !cur.shownAt) cur.shownAt = Date.now();
+    var pt = promptOf(cur), jpOpt = (cur.type === 'c2j' || cur.type === 'k2y' || cur.type === 'kji');
+    var opts = cur.opts.map(function (o, i) {
+      var cls = 'opt';
+      if (revealed) { if (i === cur.answer) cls += ' right'; else if (i === cur.picked) cls += ' wrong'; cls += ' done'; }
+      return '<button class="' + cls + '" data-spopt="' + i + '"><span class="idx">' + 'ABCD'[i] + '</span>' +
+        '<span class="' + (jpOpt ? 'jp' : '') + '">' + esc(optLabel(cur, o)) + '</span></button>';
+    }).join('');
+    var fb = revealed ? (cur.correct ? '正确' : '正确答案：' + esc(answerText(cur))) : '';
+    return '<div class="review-wrap">' + headBar + modeBar +
+      '<div class="quiz"><div class="quiz-head"><span>' + esc(title) + ' · 第 ' + (q.i + 1) + ' / ' + q.qs.length + ' 题</span>' +
+      '<span class="q-badge">' + tm.label + '</span></div>' +
+      '<div class="q-card">' + pt.prompt + (pt.tip ? '<div class="q-tip">' + pt.tip + '</div>' : '') +
+      (cur.type === 'inkana' ? inputHtml(cur, revealed) : '<div class="opts">' + opts + '</div>') +
+      '<div class="quiz-foot"><div class="feedback ' + (revealed ? (cur.correct ? 'ok' : 'no') : '') + '">' + fb + '</div>' +
+      (revealed ? '<button class="btn dark" id="spQuizNext">下一题</button>'
+        : (cur.type === 'inkana' ? '<button class="btn dark" id="spKanaSubmit">提交</button>' : '')) +
+      '</div></div><div class="kbd-hint"><kbd>1</kbd>-<kbd>4</kbd> 选择 · <kbd>Enter</kbd> 提交/下一题 · <kbd>S</kbd>/<kbd>R</kbd> 发音</div></div></div>';
+  }
+
+  function viewSpecial() {
+    var sub = '<div class="sub-nav">' +
+      '<button data-sptab="num" class="' + (state.specialTab === 'num' ? 'on' : '') + '">数字听写</button>' +
+      '<button data-sptab="scene" class="' + (state.specialTab === 'scene' ? 'on' : '') + '">生活场景</button>' +
+      '<button data-sptab="kata" class="' + (state.specialTab === 'kata' ? 'on' : '') + '">外来语专项</button>' +
+      '</div>';
+    if (state.specialTab === 'scene') return sub + viewSpecialPool('scene');
+    if (state.specialTab === 'kata') return sub + viewSpecialPool('kata');
+    return sub + viewSpecialNum();
+  }
+
   /* ---------- 交互 ---------- */
   function selectLesson(n, mode) {
     savePos();                       /* 保存当前课位置 */
@@ -2541,6 +2928,10 @@
     if (state.mode === 'review') {
       var p = state.reviewDeck || [];
       return p[state.idx] ? p[state.idx].w : null;
+    }
+    if (state.mode === 'special') {
+      var sp = state.specialTab === 'scene' ? state.sceneDeck : (state.specialTab === 'kata' ? state.kataDeck : null);
+      return sp && sp[state.idx] ? sp[state.idx].w : null;
     }
     var list = DATA[state.lesson] || [];
     var di = state.deck[state.idx];
@@ -2686,17 +3077,18 @@
   /* 自动朗读：读音已在题干中露出或为听音题时出题即读；读音即答案的题型在作答后再读 */
   var SPEAK_BEFORE = { listen: 1, j2c: 1, kji: 1 };
   function autoSpeak() {
+    var isSpCard = state.mode === 'special' && ((state.specialTab === 'scene' && state.scenePhase === 'card') || (state.specialTab === 'kata' && state.kataPhase === 'card'));
     /* 卡片正面显示假名，换卡即朗读一次 */
-    if (!state.query && (state.mode === 'study' || (state.mode === 'review' && state.reviewPhase === 'card'))) {
+    if (!state.query && (state.mode === 'study' || (state.mode === 'review' && state.reviewPhase === 'card') || isSpCard)) {
       var cw = currentCard();
       if (!cw) return;
-      var ck = 'card|' + state.mode + '|' + (state.lesson || state.reviewScope) + '|' + state.idx + '|' + keyOf(cw);
+      var ck = 'card|' + state.mode + '|' + (state.lesson || state.reviewScope || state.specialTab) + '|' + state.idx + '|' + keyOf(cw);
       if (spokenKey === ck) return;
       spokenKey = ck;
       setTimeout(function () { speak(cw[0]); }, 140);
       return;
     }
-    var q = state.mode === 'review' ? state.rquiz : (state.mode === 'quiz' ? state.quiz : null);
+    var q = activeQuizSess();
     if (!q || !q.qs) return;
     var cur = q.qs[q.i];
     if (!cur) return;
@@ -2907,6 +3299,11 @@
         render();
         return;
       }
+      if (nav === 'special') {
+        state.mode = 'special';
+        render();
+        return;
+      }
       if (nav === 'weak' || nav === 'review') {
         state.mode = 'review';
         state.reviewScope = (nav === 'review') ? 'pro' : 'due';
@@ -3111,7 +3508,7 @@
       return;
     }
     if (t.closest('#replayBtn')) {
-      var sess = state.mode === 'review' ? state.rquiz : state.quiz;
+      var sess = activeQuizSess();
       if (sess && sess.qs && sess.qs[sess.i]) speak(sess.qs[sess.i].item[0]);
       return;
     }
@@ -3306,6 +3703,107 @@
     }
     if (t.closest('#blindClose')) { stopBlind(); return; }
 
+    /* 专项训练交互 */
+    var spt = t.closest('[data-sptab]');
+    if (spt) {
+      state.specialTab = spt.dataset.sptab;
+      state.idx = 0; state.flipped = false;
+      render();
+      return;
+    }
+    var nc = t.closest('[data-numcat]');
+    if (nc) { state.numCat = nc.dataset.numcat; nextNumQuestion(true); return; }
+    var nm = t.closest('[data-nummode]');
+    if (nm) {
+      state.numMode = nm.dataset.nummode;
+      render();
+      setTimeout(function () { var inp = document.getElementById('numInput'); if (inp) inp.focus(); }, 20);
+      return;
+    }
+    if (t.closest('#numPlayBtn')) { if (state.numCur) speak(state.numCur.tts); return; }
+    if (t.closest('#numNextBtn')) { nextNumQuestion(true); return; }
+    if (t.closest('#numSubmitBtn')) {
+      var ni = $('#numInput'), curN = state.numCur;
+      if (ni && curN && curN.picked === null) {
+        var rawV = ni.value || '';
+        if (!rawV.trim()) return;
+        curN.inputVal = rawV;
+        var nv = normNumStr(rawV);
+        var okN = curN.accepts.some(function (a) { return normNumStr(a) === nv; });
+        settleNumAnswer(okN, rawV);
+      }
+      return;
+    }
+    var nopt = t.closest('[data-numopt]');
+    if (nopt && state.numCur && state.numCur.picked === null) {
+      var piN = +nopt.dataset.numopt;
+      settleNumAnswer(piN === state.numCur.answer, piN);
+      return;
+    }
+    var scBtn = t.closest('[data-scene]');
+    if (scBtn) {
+      state.sceneId = scBtn.dataset.scene;
+      state.sceneDeck = null; state.sceneQuiz = null; state.idx = 0; state.flipped = false;
+      render();
+      return;
+    }
+    var kfBtn = t.closest('[data-kataf]');
+    if (kfBtn) {
+      state.kataFilter = kfBtn.dataset.kataf;
+      state.kataDeck = null; state.kataQuiz = null; state.idx = 0; state.flipped = false;
+      render();
+      return;
+    }
+    var spP = t.closest('[data-spphase]');
+    if (spP) {
+      var ph = spP.dataset.spphase;
+      if (state.specialTab === 'scene') { state.scenePhase = ph; state.sceneDeck = null; state.sceneQuiz = null; }
+      else { state.kataPhase = ph; state.kataDeck = null; state.kataQuiz = null; }
+      state.idx = 0; state.flipped = false;
+      render();
+      return;
+    }
+    var spW = t.closest('[data-spword]');
+    if (spW) {
+      var wList = state.specialTab === 'scene' ? activeSceneObj().words : kataPoolFiltered().map(function (c) { return c.w; });
+      var wwS = wList[+spW.dataset.spword];
+      if (wwS) speak(wwS[0]);
+      return;
+    }
+    if (t.closest('#spBlindBtn')) {
+      var bPool = state.specialTab === 'scene' ? activeSceneObj().words : kataPoolFiltered().map(function (c) { return c.w; });
+      var bTit = state.specialTab === 'scene' ? activeSceneObj().name : '片假名外来语';
+      startBlind(bPool, bTit + ' · 盲听连播');
+      return;
+    }
+    if (t.closest('#spCardAgain')) {
+      if (state.specialTab === 'scene') state.sceneDeck = null; else state.kataDeck = null;
+      state.idx = 0; state.flipped = false; render(); return;
+    }
+    if (t.closest('#spQuizAgain')) {
+      if (state.specialTab === 'scene') state.sceneQuiz = null; else state.kataQuiz = null;
+      render(); return;
+    }
+    if (t.closest('#spKanaSubmit')) { submitKana(); return; }
+    if (t.closest('#spQuizNext')) {
+      var sq = activeQuizSess();
+      if (sq) { sq.i++; render(); }
+      return;
+    }
+    var spOpt = t.closest('[data-spopt]');
+    if (spOpt) {
+      var sq2 = activeQuizSess();
+      if (!sq2 || !sq2.qs) return;
+      var curS = sq2.qs[sq2.i];
+      if (!curS || (curS.picked !== null && curS.picked !== undefined)) return;
+      var piS = +spOpt.dataset.spopt;
+      curS.picked = piS; curS.correct = (piS === curS.answer);
+      if (curS.correct) sq2.score++;
+      quizSettle(sq2, curS, curS.correct);
+      render();
+      return;
+    }
+
     /* 搜索结果跳转 */
     var jump = t.closest('[data-jump]');
     if (jump) {
@@ -3364,7 +3862,8 @@
       if (dx < 0) move(1); else move(-1);
       return;
     }
-    if (state.mode === 'study' || (state.mode === 'review' && state.reviewPhase === 'card')) {
+    if (state.mode === 'study' || (state.mode === 'review' && state.reviewPhase === 'card') ||
+        (state.mode === 'special' && ((state.specialTab === 'scene' && state.scenePhase === 'card') || (state.specialTab === 'kata' && state.kataPhase === 'card')))) {
       judge(dy < 0 ? LV_MAX : 1);
     }
   }, { passive: true });
@@ -3439,7 +3938,39 @@
       submitKana();
       return;
     }
+    if (e.target && e.target.id === 'numInput' && e.key === 'Enter') {
+      e.preventDefault();
+      var sb = $('#numSubmitBtn'); if (sb) sb.click();
+      return;
+    }
     if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT')) return;
+    /* 专项训练快捷键 */
+    if (state.mode === 'special') {
+      if (state.specialTab === 'num') {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          var nn = $('#numNextBtn'), ns = $('#numSubmitBtn');
+          if (nn) nn.click(); else if (ns) ns.click();
+          return;
+        }
+        if (/^[1-4]$/.test(e.key)) { var no = document.querySelectorAll('[data-numopt]')[+e.key - 1]; if (no) no.click(); return; }
+        if (e.key.toLowerCase() === 's' || e.key.toLowerCase() === 'r') { if (state.numCur) speak(state.numCur.tts); return; }
+      } else {
+        var spPh = state.specialTab === 'scene' ? state.scenePhase : state.kataPhase;
+        if (spPh === 'quiz') {
+          if (e.key === 'Enter') {
+            if (document.getElementById('kanaInput') && !document.getElementById('spQuizNext')) { e.preventDefault(); submitKana(); return; }
+            var sn = $('#spQuizNext'); if (sn) sn.click();
+            return;
+          }
+          if (/^[1-4]$/.test(e.key)) { var so = document.querySelectorAll('[data-spopt]')[+e.key - 1]; if (so) so.click(); return; }
+          if (e.key.toLowerCase() === 's' || e.key.toLowerCase() === 'r') {
+            var sqk = activeQuizSess(); if (sqk && sqk.qs && sqk.qs[sqk.i]) speak(sqk.qs[sqk.i].item[0]);
+            return;
+          }
+        }
+      }
+    }
     /* 磨耳朵激活时的全局快捷键 */
     if (state.blind) {
       if (e.key === 'Escape') { e.preventDefault(); stopBlind(); return; }
@@ -3480,7 +4011,8 @@
       }
       return;
     }
-    if (state.mode === 'study' || (state.mode === 'review' && state.reviewPhase === 'card')) {
+    if (state.mode === 'study' || (state.mode === 'review' && state.reviewPhase === 'card') ||
+        (state.mode === 'special' && ((state.specialTab === 'scene' && state.scenePhase === 'card') || (state.specialTab === 'kata' && state.kataPhase === 'card')))) {
       if (e.code === 'Space' || e.key === 'Enter' || e.key.toLowerCase() === 'f') {
         e.preventDefault();
         var c = $('#theCard');
