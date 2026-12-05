@@ -404,6 +404,7 @@ button{font-family:inherit}
 .judge .j2:hover{border-color:rgba(180,128,0,.42);color:var(--amber)}
 .judge .j3:hover{border-color:rgba(46,114,86,.35);color:var(--green)}
 .kbd-hint{text-align:center;font-size:11.5px;color:var(--muted)}
+.quiz .kbd-hint{margin-top:18px}
 .kbd-hint kbd{
   font-family:inherit;font-size:10.5px;background:rgba(21,23,26,.07);border-radius:6px;
   padding:2px 6px;color:var(--ink-2);margin:0 2px;
@@ -651,8 +652,9 @@ button{font-family:inherit}
 .rev-mode button[data-rphase="quiz"].on{background:#fff;border-color:var(--ctl-edge-hi);color:var(--ink)}
 .rev-mode button.rev-filter-btn{margin-left:auto}
 .rev-mode button.rev-filter-btn.on{background:var(--accent-soft);border-style:solid;border-color:var(--ctl-edge-hi);color:var(--ink)}
-.qcfg-wrap{margin:0 0 14px}
-.qcfg-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+.qcfg-wrap{margin:0 0 12px}
+.qcfg-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.qcfg-wrap .qt-bar:first-of-type{margin-top:10px}
 .qcfg-sum{font-size:12px;color:var(--muted)}
 .qcfg-bar .chip{margin-left:auto}
 .rev-mode-tip{font-size:12px;color:var(--muted);margin-left:4px}
