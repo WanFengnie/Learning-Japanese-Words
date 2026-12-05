@@ -1496,7 +1496,7 @@
       else if (posClass(w[2]) === pc) t1.push(w);
       else t2.push(w);
     });
-    return sortByConfuse(t1, item, type).concat(sortByConfuse(t2, item, type), shuffle(t3));
+    return sortByConfuse(shuffle(t1).slice(0, 60), item, type).concat(sortByConfuse(shuffle(t2).slice(0, 40), item, type), shuffle(t3).slice(0, 20));
   }
 
   function buildReviewQuiz(scope, customCards) {
@@ -2759,7 +2759,9 @@
   }
   function buildSpecialQuiz(cards, isKata) {
     if (!cards.length) return { qs: [], i: 0, score: 0, proCount: 0, wrong: [], stat: {}, total: {} };
-    var picked = shuffle(cards.slice()).slice(0, quizQn(cards.length));
+    var cap = quizQn(cards.length);
+    if (isKata && (!cap || cap > 30)) cap = Math.min(cards.length, 20);
+    var picked = shuffle(cards.slice()).slice(0, cap);
     var words = picked.map(function (c) { return c.w; });
     var types = isKata
       ? QUIZ_TYPES.filter(function (t) { return !t.needKanji && (t.id !== 'listen' || ('speechSynthesis' in window)); })
@@ -2767,8 +2769,9 @@
     var lessonMap = {};
     picked.forEach(function (c) { lessonMap[keyOf(c.w)] = c.lesson || 1; });
     var qs = composeQuiz(words, types, function (w, tid) {
-      /* 优先从同专项池里抽同词性干扰项，不够再补充全库 */
+      /* 优先从同专项池里抽干扰项，够用则不扫描全库 */
       var local = words.filter(function (x) { return x !== w && x[3] !== w[3] && x[0] !== w[0]; });
+      if (local.length >= 12) return sortByConfuse(shuffle(local).slice(0, 30), w, tid);
       return sortByConfuse(local, w, tid).concat(distractorWords(w, tid));
     }, function (w) { return lessonMap[keyOf(w)] || 1; }, true);
     spokenKey = '';
