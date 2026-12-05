@@ -457,6 +457,32 @@
     /* pro 与 mastered 同义，保留以兼容调用处 */
     return { total: list.length, learned: learned, mastered: mastered, pro: mastered };
   }
+  /* 标日教材与 JLPT 等级映射统计 */
+  function jlptStats() {
+    var tiers = [
+      { level: 'N5', name: '初级上 (1–24课)', from: 1, to: 24, book: 'up' },
+      { level: 'N4', name: '初级下 (25–48课)', from: 25, to: 48, book: 'down' },
+      { level: 'N3', name: '中级上 (49–64课)', from: 49, to: 64, book: 'mid1' },
+      { level: 'N2', name: '中级下 (65–80课)', from: 65, to: 80, book: 'mid2' },
+      { level: 'N1', name: '高级 (81–104课)', from: 81, to: 104, book: 'hi1' }
+    ];
+    return tiers.map(function (t) {
+      var total = 0, pro = 0, seen = {};
+      for (var n = t.from; n <= t.to; n++) {
+        (DATA[n] || []).forEach(function (w) {
+          var k = keyOf(w);
+          if (seen[k]) return;
+          seen[k] = 1;
+          total++;
+          if (lvOf(w) >= LV_MAX) pro++;
+        });
+      }
+      return {
+        level: t.level, name: t.name, book: t.book, from: t.from,
+        total: total, pro: pro, pct: total ? Math.round((pro / total) * 100) : 0
+      };
+    });
+  }
   function globalStats() {
     var total = 0, learned = 0, mastered = 0, review = 0, dueNow = 0, proDueNow = 0, proGrad = 0, seen = {}, now = Date.now();
     Object.keys(DATA).forEach(function (k) {
@@ -847,7 +873,13 @@
     kataFilter: 'all',    /* 外来语筛选：all / up / mid / hi / unlearned */
     kataPhase: 'quiz',    /* 外来语练法：list / card / quiz */
     kataDeck: null,
-    kataQuiz: null
+    kataQuiz: null,
+    conjScope: 'all',     /* 活用变形范围：all / verb / adj / learned */
+    conjQuiz: null,
+    confuseCat: 'trans',  /* 易混专项：trans（自他动词） / adv（副词与拟声词） */
+    confusePhase: 'list',
+    confuseDeck: null,
+    confuseQuiz: null
   };
 
   /* ---------- 侧栏 ---------- */
@@ -1011,6 +1043,16 @@
       '<button class="btn" data-lesson="' + curLesson + '" data-mode="quiz">测验</button></div>' +
       '</div></div></div>' +
       '<div class="panel"><h3>课程进度<em>' + esc(book.name) + '</em></h3><div class="heat">' + heat + '</div></div>' +
+      '<div class="panel"><h3>JLPT 考级映射<em>按已掌握词统计</em></h3><div class="jlpt-list">' +
+      jlptStats().map(function (j) {
+        return '<button class="jlpt-row" data-jlptbook="' + j.book + '" data-jlptfrom="' + j.from + '">' +
+          '<span class="jlpt-lv">' + j.level + '</span>' +
+          '<span class="jlpt-name">' + j.name + '</span>' +
+          '<span class="jlpt-bar"><em style="width:' + j.pct + '%"></em></span>' +
+          '<span class="jlpt-cnt">' + j.pro + '/' + j.total + ' (' + j.pct + '%)</span>' +
+          '</button>';
+      }).join('') +
+      '</div></div>' +
       '<div class="panel">' +
       '<div class="panel-head-row"><h3>偏好设置</h3>' +
       '<button class="chip ' + (prefOpen ? 'on' : '') + '" id="homePrefsToggle">' + (prefOpen ? '收起 ▴' : '展开 ▾') + '</button></div>' +
@@ -1220,6 +1262,181 @@
       '</div></div></div>';
   }
 
+  /* 动词 / 形容词活用自动推导引擎（返回 null 或 { kind, forms: [{ key, label, val, wrongs }] }） */
+  var GODAN_I = { 'う':'い','く':'き','ぐ':'ぎ','す':'し','つ':'ち','ぬ':'に','ぶ':'び','む':'み','る':'り' };
+  var GODAN_A = { 'う':'わ','く':'か','ぐ':'が','す':'さ','つ':'た','ぬ':'な','ぶ':'ば','む':'ま','る':'ら' };
+  var GODAN_E = { 'う':'え','く':'け','ぐ':'げ','す':'せ','つ':'て','ぬ':'ね','ぶ':'べ','む':'め','る':'れ' };
+  function conjugateWord(w) {
+    if (!w) return null;
+    var k = (w[0] || '').trim(), pos = w[2] || '';
+    if (!k) return null;
+    /* 去除 ～ / 〜 前缀 */
+    k = k.replace(/^[～〜]/, '');
+    if (/动1/.test(pos)) {
+      var stem = k.slice(0, -1), end = k.slice(-1);
+      if (!GODAN_I[end]) return null;
+      var masu = stem + GODAN_I[end] + 'ます';
+      var nai = (k === 'ある') ? 'ない' : (stem + GODAN_A[end] + 'ない');
+      var te, ta, teW = [];
+      if (k === 'いく' || k === 'ゆく') {
+        te = stem + 'って'; ta = stem + 'った';
+        teW = [stem + 'いて', stem + 'いで', stem + 'きて'];
+      } else if (end === 'う' || end === 'つ' || end === 'る') {
+        te = stem + 'って'; ta = stem + 'った';
+        teW = [stem + 'て', stem + 'いて', stem + 'んで'];
+      } else if (end === 'む' || end === 'ぶ' || end === 'ぬ') {
+        te = stem + 'んで'; ta = stem + 'んだ';
+        teW = [stem + 'って', stem + 'いて', stem + 'て'];
+      } else if (end === 'く') {
+        te = stem + 'いて'; ta = stem + 'いた';
+        teW = [stem + 'って', stem + 'いで', stem + 'きて'];
+      } else if (end === 'ぐ') {
+        te = stem + 'いで'; ta = stem + 'いだ';
+        teW = [stem + 'いて', stem + 'って', stem + 'んで'];
+      } else {
+        te = stem + 'して'; ta = stem + 'した';
+        teW = [stem + 'って', stem + 'いて', stem + 'て'];
+      }
+      var pot = stem + GODAN_E[end] + 'る';
+      var ba = stem + GODAN_E[end] + 'ば';
+      return {
+        kind: '一类动词（五段）',
+        forms: [
+          { key: 'masu', label: 'ます形', val: masu, wrongs: [stem + 'ます', stem + GODAN_E[end] + 'ます', stem + GODAN_A[end] + 'ます'] },
+          { key: 'te', label: 'て形', val: te, wrongs: teW },
+          { key: 'nai', label: 'ない形', val: nai, wrongs: [stem + 'ない', stem + GODAN_I[end] + 'ない', stem + GODAN_E[end] + 'ない'] },
+          { key: 'ta', label: 'た形', val: ta, wrongs: teW.map(function (x) { return x.replace(/て$/, 'た').replace(/で$/, 'だ'); }) },
+          { key: 'pot', label: '可能形', val: pot, wrongs: [stem + 'られる', stem + GODAN_I[end] + 'れる', stem + GODAN_A[end] + 'れる'] },
+          { key: 'ba', label: 'ば形', val: ba, wrongs: [stem + 'れば', stem + GODAN_A[end] + 'ば', stem + GODAN_I[end] + 'ば'] }
+        ]
+      };
+    }
+    if (/动2/.test(pos)) {
+      if (k.slice(-1) !== 'る') return null;
+      var s2 = k.slice(0, -1);
+      return {
+        kind: '二类动词（一段）',
+        forms: [
+          { key: 'masu', label: 'ます形', val: s2 + 'ます', wrongs: [s2 + 'ります', s2 + 'います', k + 'ます'] },
+          { key: 'te', label: 'て形', val: s2 + 'て', wrongs: [s2 + 'って', s2 + 'いで', s2 + 'んで'] },
+          { key: 'nai', label: 'ない形', val: s2 + 'ない', wrongs: [s2 + 'らない', s2 + 'わない', k + 'ない'] },
+          { key: 'ta', label: 'た形', val: s2 + 'た', wrongs: [s2 + 'った', s2 + 'いだ', s2 + 'んだ'] },
+          { key: 'pot', label: '可能形', val: s2 + 'られる', wrongs: [s2 + 'る', s2 + 'れる', s2 + 'せる'] },
+          { key: 'ba', label: 'ば形', val: s2 + 'れば', wrongs: [s2 + 'えば', s2 + 'ば', s2 + 'たら'] }
+        ]
+      };
+    }
+    if (/动3/.test(pos)) {
+      if (k === 'くる' || /くる$/.test(k)) {
+        var preK = k.slice(0, -2);
+        return {
+          kind: '三类动词（カ变）',
+          forms: [
+            { key: 'masu', label: 'ます形', val: preK + 'きます', wrongs: [preK + 'くます', preK + 'こます', preK + 'くるます'] },
+            { key: 'te', label: 'て形', val: preK + 'きて', wrongs: [preK + 'くて', preK + 'こて', preK + 'きって'] },
+            { key: 'nai', label: 'ない形', val: preK + 'こない', wrongs: [preK + 'きない', preK + 'くない', preK + 'からない'] },
+            { key: 'ta', label: 'た形', val: preK + 'きた', wrongs: [preK + 'くた', preK + 'こた', preK + 'きった'] },
+            { key: 'pot', label: '可能形', val: preK + 'こられる', wrongs: [preK + 'きられる', preK + 'くれる', preK + 'くられる'] },
+            { key: 'ba', label: 'ば形', val: preK + 'くれば', wrongs: [preK + 'きれば', preK + 'これば', preK + 'けば'] }
+          ]
+        };
+      }
+      var preS = /する$/.test(k) ? k.slice(0, -2) : k;
+      return {
+        kind: '三类动词（サ变）',
+        forms: [
+          { key: 'masu', label: 'ます形', val: preS + 'します', wrongs: [preS + 'すます', preS + 'さます', preS + 'せます'] },
+          { key: 'te', label: 'て形', val: preS + 'して', wrongs: [preS + 'すて', preS + 'しって', preS + 'いて'] },
+          { key: 'nai', label: 'ない形', val: preS + 'しない', wrongs: [preS + 'さない', preS + 'すない', preS + 'せない'] },
+          { key: 'ta', label: 'た形', val: preS + 'した', wrongs: [preS + 'すた', preS + 'しった', preS + 'いた'] },
+          { key: 'pot', label: '可能形', val: preS + 'できる', wrongs: [preS + 'される', preS + 'しられる', preS + 'せる'] },
+          { key: 'ba', label: 'ば形', val: preS + 'すれば', wrongs: [preS + 'しれば', preS + 'されば', preS + 'せば'] }
+        ]
+      };
+    }
+    if (/形1/.test(pos)) {
+      if (k.slice(-1) !== 'い') return null;
+      var sA1 = (k === 'いい' || k === 'よい') ? 'よ' : k.slice(0, -1);
+      return {
+        kind: '一类形容词（い形）',
+        forms: [
+          { key: 'te', label: 'て形', val: sA1 + 'くて', wrongs: [sA1 + 'いで', sA1 + 'って', sA1 + 'かった'] },
+          { key: 'nai', label: '否定形', val: sA1 + 'くない', wrongs: [sA1 + 'じゃない', sA1 + 'いない', sA1 + 'でない'] },
+          { key: 'ta', label: '过去形', val: sA1 + 'かった', wrongs: [sA1 + 'いた', sA1 + 'だった', sA1 + 'くった'] },
+          { key: 'ba', label: 'ば形', val: sA1 + 'ければ', wrongs: [sA1 + 'いれば', sA1 + 'ならば', sA1 + 'くてば'] }
+        ]
+      };
+    }
+    if (/形2/.test(pos)) {
+      var sA2 = k.replace(/だ$/, '');
+      return {
+        kind: '二类形容词（な形）',
+        forms: [
+          { key: 'te', label: 'て形', val: sA2 + 'で', wrongs: [sA2 + 'くて', sA2 + 'て', sA2 + 'だで'] },
+          { key: 'nai', label: '否定形', val: sA2 + 'ではない', wrongs: [sA2 + 'くない', sA2 + 'いない', sA2 + 'だない'] },
+          { key: 'ta', label: '过去形', val: sA2 + 'だった', wrongs: [sA2 + 'かった', sA2 + 'でしたっ', sA2 + 'た'] },
+          { key: 'ba', label: 'ば形', val: sA2 + 'なら', wrongs: [sA2 + 'ければ', sA2 + 'れば', sA2 + 'でば'] }
+        ]
+      };
+    }
+    return null;
+  }
+
+  /* 同汉字词族 & 同音词反查 */
+  function kanjiButtonsHtml(text) {
+    return esc(text).replace(/[\u4e00-\u9fff]/g, function (ch) {
+      return '<button type="button" class="kj-char" data-kj="' + ch + '" title="查看包含「' + ch + '」的词族">' + ch + '</button>';
+    });
+  }
+  function findKanjiFamily(ch) {
+    var out = [], seen = {};
+    Object.keys(DATA).forEach(function (k) {
+      (DATA[k] || []).forEach(function (w) {
+        if ((w[1] || '').indexOf(ch) < 0) return;
+        var key = keyOf(w);
+        if (seen[key]) return;
+        seen[key] = 1;
+        out.push({ lesson: +k, w: w });
+      });
+    });
+    return out;
+  }
+  function findHomophones(kana, excludeKey) {
+    var out = [], seen = {};
+    Object.keys(DATA).forEach(function (k) {
+      (DATA[k] || []).forEach(function (w) {
+        if (w[0] !== kana) return;
+        var key = keyOf(w);
+        if (key === excludeKey || seen[key]) return;
+        seen[key] = 1;
+        out.push({ lesson: +k, w: w });
+      });
+    });
+    return out;
+  }
+  function openLookupModal(title, items) {
+    var old = document.getElementById('lookupModal');
+    if (old) old.remove();
+    var body = items.length
+      ? items.slice(0, 60).map(function (x) {
+          var w = x.w, kj = hasKanji(w);
+          return '<div class="wl-row" data-luk="' + esc(w[0]) + '">' +
+            '<span class="wl-idx">' + x.lesson + '</span>' +
+            '<span class="wl-main"><span class="wl-kana">' + esc(w[0]) + (kj ? '<em>' + esc(w[1]) + '</em>' : '') + '</span>' +
+            '<div class="wl-mean">' + esc(w[3]) + '</div></span>' +
+            '<span class="wl-pos">' + esc(w[2] || '') + '</span></div>';
+        }).join('')
+      : '<div class="empty" style="padding:28px"><b>暂无其他匹配词条</b></div>';
+    var div = document.createElement('div');
+    div.id = 'lookupModal';
+    div.className = 'lu-scrim';
+    div.innerHTML = '<div class="lu-dialog" role="dialog" aria-modal="true">' +
+      '<div class="lu-head"><b>' + esc(title) + '（' + items.length + '）</b>' +
+      '<button class="btn" id="luCloseBtn">关闭</button></div>' +
+      '<div class="lu-body word-list">' + body + '</div></div>';
+    document.body.appendChild(div);
+  }
+
   /* 卡片正反面：viewStudy 首屏与翻卡局部更新共用 */
   function cardFacesHTML(cur) {
     var w = cur.w;
@@ -1233,10 +1450,16 @@
     var kanaLen = (w[0] || '').length;
     var kanaCls = kanaLen >= 16 ? ' len-16' : (kanaLen >= 11 ? ' len-11' : '');
     var kanjiCls = (w[1] || '').length >= 10 ? ' len-10' : '';
+    var conj = conjugateWord(w);
+    var conjHtml = conj ? '<div class="conj-box"><div class="conj-title">' + esc(conj.kind) + '</div><div class="conj-grid">' +
+      conj.forms.map(function (f) { return '<span><em>' + esc(f.label) + '</em><b>' + esc(f.val) + '</b></span>'; }).join('') +
+      '</div></div>' : '';
+    var homos = findHomophones(w[0], keyOf(w));
+    var homoBtn = homos.length ? '<button type="button" class="chip lu-btn" data-homok="' + esc(w[0]) + '" data-homoex="' + esc(keyOf(w)) + '">同音词 (' + homos.length + ')</button>' : '';
     return '<div class="face front">' +
       '<span class="pos-tag">' + esc(w[2] || '') + '</span>' +
       srcTag +
-      (cur.pro ? '<span class="pro-flag">掌握复习</span>' : '') +
+      (cur.pro ? '<span class="pro-flag">到期复习</span>' : '') +
       '<button class="speak-fab" id="speakFab" title="发音">♪</button>' +
       '<div class="kana' + kanaCls + '">' + esc(w[0]) + '</div>' +
       (hasKanji ? '<div class="kanji ' + (hideKanji ? 'hidden' : '') + kanjiCls + '">' + esc(w[1]) + '</div>' : '') +
@@ -1245,11 +1468,11 @@
       '<div class="face back">' +
       '<span class="pos-tag">' + esc(w[2] || '') + '</span>' +
       srcTag +
-      (cur.pro ? '<span class="pro-flag">掌握复习</span>' : '') +
+      (cur.pro ? '<span class="pro-flag">到期复习</span>' : '') +
       '<div class="mean">' + esc(w[3]) + '</div>' +
-      '<div class="mean-sub">' + esc(w[0]) + (hasKanji ? ' · ' + esc(w[1]) : '') + '</div>' +
+      '<div class="mean-sub">' + esc(w[0]) + (hasKanji ? ' · ' + kanjiButtonsHtml(w[1]) : '') + homoBtn + '</div>' +
+      conjHtml +
       (curOk ? '<div class="pro-track">掌握度 ' + curOk + ' / ' + need + (curOk >= need ? ' · 已掌握' : ' · 再 ' + (need - curOk) + ' 分掌握') + '</div>' : '') +
-      '<div class="hintline"> ' + need + ' </div>' +
       '</div>';
   }
 
@@ -2318,6 +2541,7 @@
     if (state.mode === 'special') {
       if (state.specialTab === 'scene' && state.scenePhase === 'quiz') return state.sceneQuiz;
       if (state.specialTab === 'kata' && state.kataPhase === 'quiz') return state.kataQuiz;
+      if (state.specialTab === 'confuse' && state.confusePhase === 'quiz') return state.confuseQuiz;
       return null;
     }
     return state.mode === 'quiz' ? state.quiz : null;
@@ -2777,9 +3001,117 @@
     spokenKey = '';
     return { qs: qs, i: 0, score: 0, proCount: 0, wrong: [], stat: {}, total: wordTotals(qs) };
   }
+  /* 高频自他动词配对库 & 副词/拟声拟态词库 */
+  var TRANS_WORDS = [
+    ['あく', '開く', '动1(自)', '开、打开（门/店等自动开）', '配对：他动词「開ける (あける)」· ドアが開く'],
+    ['あける', '開ける', '动2(他)', '打开、开启（人为打开）', '配对：自动词「開く (あく)」· ドアを開ける'],
+    ['しまる', '閉まる', '动1(自)', '关闭、关上（自动关）', '配对：他动词「閉める (しめる)」· 窓が閉まる'],
+    ['しめる', '閉める', '动2(他)', '关、关闭（人为关）', '配对：自动词「閉まる (しまる)」· 窓を閉める'],
+    ['はじまる', '始まる', '动1(自)', '开始（会议/课程等开始）', '配对：他动词「始める (はじめる)」· 授業が始まる'],
+    ['はじめる', '始める', '动2(他)', '开始做某事（人为开始）', '配对：自动词「始まる (はじまる)」· 仕事を始める'],
+    ['おわる', '終わる', '动1(自)', '结束、完结', '配对：他动词「終える (おえる)」· 会議が終わる'],
+    ['おえる', '終える', '动2(他)', '做完、结束（某任务）', '配对：自动词「終わる (おわる)」· 宿題を終える'],
+    ['はいる', '入る', '动1(自)', '进入、进来', '配对：他动词「入れる (いれる)」· 部屋に入る'],
+    ['いれる', '入れる', '动2(他)', '放入、装入', '配对：自动词「入る (はいる)」· かばんに入れる'],
+    ['でる', '出る', '动2(自)', '出去、出来、出发', '配对：他动词「出す (だす)」· 家を出る'],
+    ['だす', '出す', '动1(他)', '拿出、寄出、提交', '配对：自动词「出る (でる)」· レポートを出す'],
+    ['つく', '付く', '动1(自)', '灯亮、附上、沾上', '配对：他动词「付ける (つける)」· 電気が付く'],
+    ['つける', '付ける', '动2(他)', '开灯、贴上、附上', '配对：自动词「付く (つく)」· 電気を付ける'],
+    ['きえる', '消える', '动2(自)', '熄灭、消失', '配对：他动词「消す (けす)」· 火が消える'],
+    ['けす', '消す', '动1(他)', '关灯、熄灭、擦掉', '配对：自动词「消える (きえる)」· 電気を消す'],
+    ['こわれる', '壊れる', '动2(自)', '坏掉、损坏', '配对：他动词「壊す (こわす)」· 携帯が壊れる'],
+    ['こわす', '壊す', '动1(他)', '弄坏、破坏', '配对：自动词「壊れる (こわれる)」· おもちゃを壊す'],
+    ['おちる', '落ちる', '动2(自)', '掉落、落下、落榜', '配对：他动词「落とす (おとす)」· 葉が落ちる'],
+    ['おとす', '落とす', '动1(他)', '弄丢、使落下', '配对：自动词「落ちる (おちる)」· 財布を落とす'],
+    ['きまる', '決まる', '动1(自)', '决定下来（结果定好）', '配对：他动词「決める (きめる)」· 日程が決まる'],
+    ['きめる', '決める', '动2(他)', '决定、选定（人为决定）', '配对：自动词「決まる (きまる)」· メニューを決める'],
+    ['みつかる', '見つかる', '动1(自)', '被找到、被发现', '配对：他动词「見つける (みつける)」· 鍵が見つかる'],
+    ['みつける', '見つける', '动2(他)', '找到、发现（主动找）', '配对：自动词「見つかる (みつかる)」· 仕事を見つける']
+  ];
+  var advCache = null;
+  function allAdverbWords() {
+    if (advCache) return advCache;
+    var out = [], seen = {};
+    Object.keys(DATA).forEach(function (k) {
+      var n = +k;
+      (DATA[k] || []).forEach(function (w, i) {
+        var pos = w[2] || '', ka = w[0] || '';
+        var isOnomat = /^(..)\1$/.test(ka) || /^[ぁ-んァ-ン]+[っッ][ぁ-んァ-ン]+り$/.test(ka) || /^[ぁ-んァ-ン]+ん[ぁ-んァ-ン]+り$/.test(ka);
+        if (!/副/.test(pos) && !isOnomat) return;
+        var key = keyOf(w);
+        if (seen[key]) return;
+        seen[key] = 1;
+        out.push({ lesson: n, w: w, i: i, pro: false });
+      });
+    });
+    advCache = out;
+    return out;
+  }
+
+  /* 活用变形测验 */
+  function buildConjQuiz(scope) {
+    var pool = [];
+    Object.keys(DATA).forEach(function (k) {
+      (DATA[k] || []).forEach(function (w) {
+        if (scope === 'learned' && lvOf(w) <= 0) return;
+        var pos = w[2] || '';
+        if (scope === 'verb' && !/动/.test(pos)) return;
+        if (scope === 'adj' && !/形/.test(pos)) return;
+        var c = conjugateWord(w);
+        if (c) pool.push({ lesson: +k, w: w, conj: c });
+      });
+    });
+    if (!pool.length) return { qs: [], i: 0, score: 0 };
+    var picked = shuffle(pool).slice(0, 20);
+    var qs = picked.map(function (x) {
+      var f = x.conj.forms[randInt(0, x.conj.forms.length - 1)];
+      var opts = [f.val];
+      (f.wrongs || []).forEach(function (wr) { if (opts.length < 4 && wr && opts.indexOf(wr) < 0) opts.push(wr); });
+      while (opts.length < 4) opts.push(x.w[0] + '…');
+      opts = shuffle(opts);
+      return {
+        item: x.w, kind: x.conj.kind, targetLabel: f.label,
+        opts: opts, answer: opts.indexOf(f.val), picked: null, correct: false
+      };
+    });
+    return { qs: qs, i: 0, score: 0 };
+  }
+  function viewSpecialConj() {
+    if (!state.conjQuiz) state.conjQuiz = buildConjQuiz(state.conjScope);
+    var q = state.conjQuiz;
+    var scopes = [['all', '全部词类'], ['verb', '仅动词'], ['adj', '仅形容词'], ['learned', '仅已学词汇']];
+    var bar = '<div class="sp-bar"><div class="sp-chips">' + scopes.map(function (s) {
+      return '<button class="chip ' + (state.conjScope === s[0] ? 'on' : '') + '" data-conjscope="' + s[0] + '">' + s[1] + '</button>';
+    }).join('') + '</div></div>';
+    if (!q.qs.length) return '<div class="sp-wrap">' + bar + '<div class="empty"><b>当前范围暂无可变形的动词或形容词</b></div></div>';
+    if (q.i >= q.qs.length) {
+      return '<div class="sp-wrap">' + bar + '<div class="q-card result"><div class="score">' + q.score + '<small> / ' + q.qs.length + '</small></div>' +
+        '<p>活用变形测验完成</p><div class="continue-row" style="justify-content:center;margin-top:22px">' +
+        '<button class="btn primary" id="conjAgainBtn">再来一轮</button></div></div></div>';
+    }
+    var cur = q.qs[q.i], revealed = (cur.picked !== null && cur.picked !== undefined);
+    var kj = hasKanji(cur.item) ? '（' + esc(cur.item[1]) + '）' : '';
+    var opts = cur.opts.map(function (o, i) {
+      var cls = 'opt';
+      if (revealed) { if (i === cur.answer) cls += ' right'; else if (i === cur.picked) cls += ' wrong'; cls += ' done'; }
+      return '<button class="' + cls + '" data-conjopt="' + i + '"><span class="idx">' + 'ABCD'[i] + '</span><span class="jp">' + esc(o) + '</span></button>';
+    }).join('');
+    var fb = revealed ? (cur.correct ? '正确' : '正确变形：' + esc(cur.opts[cur.answer])) : '';
+    return '<div class="sp-wrap">' + bar +
+      '<div class="quiz"><div class="quiz-head"><span>活用变形 · 第 ' + (q.i + 1) + ' / ' + q.qs.length + ' 题</span>' +
+      '<span class="q-badge">' + esc(cur.kind) + '</span></div>' +
+      '<div class="q-card">' +
+      '<div class="q-word">' + esc(cur.item[0]) + '<small style="font-size:20px;color:var(--muted)">' + kj + '</small></div>' +
+      '<div class="q-tip">' + esc(cur.item[3]) + ' → 请选择「<b>' + esc(cur.targetLabel) + '</b>」</div>' +
+      '<div class="opts">' + opts + '</div>' +
+      '<div class="quiz-foot"><div class="feedback ' + (revealed ? (cur.correct ? 'ok' : 'no') : '') + '">' + fb + '</div>' +
+      (revealed ? '<button class="btn dark" id="conjNextBtn">下一题</button>' : '') +
+      '</div></div><div class="kbd-hint"><kbd>1</kbd>-<kbd>4</kbd> 选择 · <kbd>Enter</kbd> 下一题 · <kbd>S</kbd>/<kbd>R</kbd> 发音</div></div></div>';
+  }
+
   function viewSpecialPool(kind) {
-    var isScene = (kind === 'scene');
-    var phase = isScene ? state.scenePhase : state.kataPhase;
+    var isScene = (kind === 'scene'), isConf = (kind === 'confuse');
+    var phase = isScene ? state.scenePhase : (isConf ? state.confusePhase : state.kataPhase);
     var cards = [], headBar = '', title = '';
 
     if (isScene) {
@@ -2792,6 +3124,16 @@
         return '<button class="sp-scard ' + (sc.id === curS.id ? 'on' : '') + '" data-scene="' + sc.id + '">' +
           '<b>' + esc(sc.name) + '</b><span>' + doneN + '/' + sc.words.length + ' 掌握</span></button>';
       }).join('') + '</div>';
+    } else if (isConf) {
+      var isTrans = state.confuseCat === 'trans';
+      title = isTrans ? '自他动词配对' : '副词与拟声拟态词';
+      cards = isTrans
+        ? TRANS_WORDS.map(function (w, i) { return { lesson: 0, w: w, i: i, pro: false }; })
+        : allAdverbWords();
+      headBar = '<div class="sp-bar"><div class="sp-chips">' +
+        '<button class="chip ' + (isTrans ? 'on' : '') + '" data-confcat="trans">自他动词配对</button>' +
+        '<button class="chip ' + (!isTrans ? 'on' : '') + '" data-confcat="adv">副词 / 拟声拟态词</button>' +
+        '</div><span class="head-cnt">共 ' + cards.length + ' 词</span></div>';
     } else {
       title = '片假名外来语';
       cards = kataPoolFiltered();
@@ -2828,7 +3170,7 @@
     }
 
     if (phase === 'card') {
-      var deckKey = isScene ? 'sceneDeck' : 'kataDeck';
+      var deckKey = isScene ? 'sceneDeck' : (isConf ? 'confuseDeck' : 'kataDeck');
       if (!state[deckKey] || !state[deckKey].length) {
         state[deckKey] = cards.slice();
         state.idx = 0; state.flipped = false;
@@ -2857,8 +3199,8 @@
         '<div class="kbd-hint"><kbd>空格</kbd>/<kbd>F</kbd> 翻转 · <kbd>←</kbd><kbd>→</kbd> 切换 · <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> 标记 · <kbd>S</kbd>/<kbd>R</kbd> 发音</div></div></div>';
     }
 
-    var qKey = isScene ? 'sceneQuiz' : 'kataQuiz';
-    if (!state[qKey]) state[qKey] = buildSpecialQuiz(cards, !isScene);
+    var qKey = isScene ? 'sceneQuiz' : (isConf ? 'confuseQuiz' : 'kataQuiz');
+    if (!state[qKey]) state[qKey] = buildSpecialQuiz(cards, !isScene && !isConf);
     var q = state[qKey];
     if (q.i >= q.qs.length) {
       return '<div class="sp-wrap">' + headBar + modeBar +
@@ -2893,10 +3235,14 @@
     var sub = '<div class="sub-nav">' +
       '<button data-sptab="num" class="' + (state.specialTab === 'num' ? 'on' : '') + '">数字听写</button>' +
       '<button data-sptab="scene" class="' + (state.specialTab === 'scene' ? 'on' : '') + '">生活场景</button>' +
-      '<button data-sptab="kata" class="' + (state.specialTab === 'kata' ? 'on' : '') + '">外来语专项</button>' +
+      '<button data-sptab="kata" class="' + (state.specialTab === 'kata' ? 'on' : '') + '">外来语</button>' +
+      '<button data-sptab="conj" class="' + (state.specialTab === 'conj' ? 'on' : '') + '">活用变形</button>' +
+      '<button data-sptab="confuse" class="' + (state.specialTab === 'confuse' ? 'on' : '') + '">易混辨析</button>' +
       '</div>';
     if (state.specialTab === 'scene') return sub + viewSpecialPool('scene');
     if (state.specialTab === 'kata') return sub + viewSpecialPool('kata');
+    if (state.specialTab === 'conj') return sub + viewSpecialConj();
+    if (state.specialTab === 'confuse') return sub + viewSpecialPool('confuse');
     return sub + viewSpecialNum();
   }
 
@@ -2933,7 +3279,7 @@
       return p[state.idx] ? p[state.idx].w : null;
     }
     if (state.mode === 'special') {
-      var sp = state.specialTab === 'scene' ? state.sceneDeck : (state.specialTab === 'kata' ? state.kataDeck : null);
+      var sp = state.specialTab === 'scene' ? state.sceneDeck : (state.specialTab === 'confuse' ? state.confuseDeck : (state.specialTab === 'kata' ? state.kataDeck : null));
       return sp && sp[state.idx] ? sp[state.idx].w : null;
     }
     var list = DATA[state.lesson] || [];
@@ -3080,7 +3426,7 @@
   /* 自动朗读：读音已在题干中露出或为听音题时出题即读；读音即答案的题型在作答后再读 */
   var SPEAK_BEFORE = { listen: 1, j2c: 1, kji: 1 };
   function autoSpeak() {
-    var isSpCard = state.mode === 'special' && ((state.specialTab === 'scene' && state.scenePhase === 'card') || (state.specialTab === 'kata' && state.kataPhase === 'card'));
+    var isSpCard = state.mode === 'special' && ((state.specialTab === 'scene' && state.scenePhase === 'card') || (state.specialTab === 'kata' && state.kataPhase === 'card') || (state.specialTab === 'confuse' && state.confusePhase === 'card'));
     /* 卡片正面显示假名，换卡即朗读一次 */
     if (!state.query && (state.mode === 'study' || (state.mode === 'review' && state.reviewPhase === 'card') || isSpCard)) {
       var cw = currentCard();
@@ -3750,6 +4096,34 @@
       render();
       return;
     }
+    /* 汉字词族 & 同音词反查弹窗 */
+    var kjBtn = t.closest('[data-kj]');
+    if (kjBtn) {
+      e.stopPropagation();
+      var ch = kjBtn.dataset.kj;
+      openLookupModal('包含汉字「' + ch + '」的词族', findKanjiFamily(ch));
+      return;
+    }
+    var hmBtn = t.closest('[data-homok]');
+    if (hmBtn) {
+      e.stopPropagation();
+      openLookupModal('「' + hmBtn.dataset.homok + '」的同音词', findHomophones(hmBtn.dataset.homok, hmBtn.dataset.homoex || ''));
+      return;
+    }
+    var lukRow = t.closest('[data-luk]');
+    if (lukRow) { speak(lukRow.dataset.luk); return; }
+    if (t.closest('#luCloseBtn') || (t.id === 'lookupModal')) {
+      var lm = document.getElementById('lookupModal'); if (lm) lm.remove();
+      return;
+    }
+    var jlptRow = t.closest('[data-jlptbook]');
+    if (jlptRow) {
+      state.book = jlptRow.dataset.jlptbook;
+      store.book = state.book;
+      selectLesson(+jlptRow.dataset.jlptfrom, 'study');
+      return;
+    }
+
     var kfBtn = t.closest('[data-kataf]');
     if (kfBtn) {
       state.kataFilter = kfBtn.dataset.kataf;
@@ -3757,10 +4131,37 @@
       render();
       return;
     }
+    var cfBtn = t.closest('[data-confcat]');
+    if (cfBtn) {
+      state.confuseCat = cfBtn.dataset.confcat;
+      state.confuseDeck = null; state.confuseQuiz = null; state.idx = 0; state.flipped = false;
+      render();
+      return;
+    }
+    var csBtn = t.closest('[data-conjscope]');
+    if (csBtn) {
+      state.conjScope = csBtn.dataset.conjscope;
+      state.conjQuiz = buildConjQuiz(state.conjScope);
+      render();
+      return;
+    }
+    var conjOpt = t.closest('[data-conjopt]');
+    if (conjOpt && state.conjQuiz) {
+      var cq = state.conjQuiz, cc = cq.qs[cq.i];
+      if (!cc || cc.picked !== null) return;
+      var cp = +conjOpt.dataset.conjopt;
+      cc.picked = cp; cc.correct = (cp === cc.answer);
+      if (cc.correct) cq.score++;
+      render();
+      return;
+    }
+    if (t.closest('#conjNextBtn')) { if (state.conjQuiz) { state.conjQuiz.i++; render(); } return; }
+    if (t.closest('#conjAgainBtn')) { state.conjQuiz = buildConjQuiz(state.conjScope); render(); return; }
     var spP = t.closest('[data-spphase]');
     if (spP) {
       var ph = spP.dataset.spphase;
       if (state.specialTab === 'scene') { state.scenePhase = ph; state.sceneDeck = null; state.sceneQuiz = null; }
+      else if (state.specialTab === 'confuse') { state.confusePhase = ph; state.confuseDeck = null; state.confuseQuiz = null; }
       else { state.kataPhase = ph; state.kataDeck = null; state.kataQuiz = null; }
       state.idx = 0; state.flipped = false;
       render();
@@ -3768,23 +4169,32 @@
     }
     var spW = t.closest('[data-spword]');
     if (spW) {
-      var wList = state.specialTab === 'scene' ? activeSceneObj().words : kataPoolFiltered().map(function (c) { return c.w; });
+      var wList = state.specialTab === 'scene' ? activeSceneObj().words
+        : (state.specialTab === 'confuse' ? (state.confuseCat === 'trans' ? TRANS_WORDS : allAdverbWords().map(function (c) { return c.w; }))
+        : kataPoolFiltered().map(function (c) { return c.w; }));
       var wwS = wList[+spW.dataset.spword];
       if (wwS) speak(wwS[0]);
       return;
     }
     if (t.closest('#spBlindBtn')) {
-      var bPool = state.specialTab === 'scene' ? activeSceneObj().words : kataPoolFiltered().map(function (c) { return c.w; });
-      var bTit = state.specialTab === 'scene' ? activeSceneObj().name : '片假名外来语';
+      var bPool = state.specialTab === 'scene' ? activeSceneObj().words
+        : (state.specialTab === 'confuse' ? (state.confuseCat === 'trans' ? TRANS_WORDS : allAdverbWords().map(function (c) { return c.w; }))
+        : kataPoolFiltered().map(function (c) { return c.w; }));
+      var bTit = state.specialTab === 'scene' ? activeSceneObj().name
+        : (state.specialTab === 'confuse' ? (state.confuseCat === 'trans' ? '自他动词配对' : '副词与拟声词') : '片假名外来语');
       startBlind(bPool, bTit + ' · 盲听连播');
       return;
     }
     if (t.closest('#spCardAgain')) {
-      if (state.specialTab === 'scene') state.sceneDeck = null; else state.kataDeck = null;
+      if (state.specialTab === 'scene') state.sceneDeck = null;
+      else if (state.specialTab === 'confuse') state.confuseDeck = null;
+      else state.kataDeck = null;
       state.idx = 0; state.flipped = false; render(); return;
     }
     if (t.closest('#spQuizAgain')) {
-      if (state.specialTab === 'scene') state.sceneQuiz = null; else state.kataQuiz = null;
+      if (state.specialTab === 'scene') state.sceneQuiz = null;
+      else if (state.specialTab === 'confuse') state.confuseQuiz = null;
+      else state.kataQuiz = null;
       render(); return;
     }
     if (t.closest('#spKanaSubmit')) { submitKana(); return; }
@@ -3866,7 +4276,7 @@
       return;
     }
     if (state.mode === 'study' || (state.mode === 'review' && state.reviewPhase === 'card') ||
-        (state.mode === 'special' && ((state.specialTab === 'scene' && state.scenePhase === 'card') || (state.specialTab === 'kata' && state.kataPhase === 'card')))) {
+        (state.mode === 'special' && ((state.specialTab === 'scene' && state.scenePhase === 'card') || (state.specialTab === 'kata' && state.kataPhase === 'card') || (state.specialTab === 'confuse' && state.confusePhase === 'card')))) {
       judge(dy < 0 ? LV_MAX : 1);
     }
   }, { passive: true });
@@ -3949,7 +4359,14 @@
     if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT')) return;
     /* 专项训练快捷键 */
     if (state.mode === 'special') {
-      if (state.specialTab === 'num') {
+      if (state.specialTab === 'conj') {
+        if (e.key === 'Enter') { var cn = $('#conjNextBtn'); if (cn) { e.preventDefault(); cn.click(); } return; }
+        if (/^[1-4]$/.test(e.key)) { var co = document.querySelectorAll('[data-conjopt]')[+e.key - 1]; if (co) co.click(); return; }
+        if (e.key.toLowerCase() === 's' || e.key.toLowerCase() === 'r') {
+          if (state.conjQuiz && state.conjQuiz.qs[state.conjQuiz.i]) speak(state.conjQuiz.qs[state.conjQuiz.i].item[0]);
+          return;
+        }
+      } else if (state.specialTab === 'num') {
         if (e.key === 'Enter') {
           e.preventDefault();
           var nn = $('#numNextBtn'), ns = $('#numSubmitBtn');
@@ -3959,7 +4376,7 @@
         if (/^[1-4]$/.test(e.key)) { var no = document.querySelectorAll('[data-numopt]')[+e.key - 1]; if (no) no.click(); return; }
         if (e.key.toLowerCase() === 's' || e.key.toLowerCase() === 'r') { if (state.numCur) speak(state.numCur.tts); return; }
       } else {
-        var spPh = state.specialTab === 'scene' ? state.scenePhase : state.kataPhase;
+        var spPh = state.specialTab === 'scene' ? state.scenePhase : (state.specialTab === 'confuse' ? state.confusePhase : state.kataPhase);
         if (spPh === 'quiz') {
           if (e.key === 'Enter') {
             if (document.getElementById('kanaInput') && !document.getElementById('spQuizNext')) { e.preventDefault(); submitKana(); return; }
@@ -4015,7 +4432,7 @@
       return;
     }
     if (state.mode === 'study' || (state.mode === 'review' && state.reviewPhase === 'card') ||
-        (state.mode === 'special' && ((state.specialTab === 'scene' && state.scenePhase === 'card') || (state.specialTab === 'kata' && state.kataPhase === 'card')))) {
+        (state.mode === 'special' && ((state.specialTab === 'scene' && state.scenePhase === 'card') || (state.specialTab === 'kata' && state.kataPhase === 'card') || (state.specialTab === 'confuse' && state.confusePhase === 'card')))) {
       if (e.code === 'Space' || e.key === 'Enter' || e.key.toLowerCase() === 'f') {
         e.preventDefault();
         var c = $('#theCard');

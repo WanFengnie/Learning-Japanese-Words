@@ -354,7 +354,9 @@ button{font-family:inherit}
   content:"";position:absolute;left:0;top:0;width:100%;height:1px;
   background:linear-gradient(90deg,transparent,var(--glass-hi) 22%,var(--glass-hi) 78%,transparent);
 }
-.face.back{transform:rotateY(180deg)}
+.face.back{transform:rotateY(180deg);overflow-y:auto;padding:26px 32px}
+.face.back:has(.conj-box) .mean{font-size:24px}
+.face.back:has(.conj-box) .mean-sub{margin-top:10px}
 .pos-tag{
   position:absolute;top:18px;left:22px;font-size:11px;color:var(--muted);
   border:1px solid var(--rule);border-radius:var(--pill);padding:3px 10px;background:var(--glass-bg);
@@ -984,6 +986,53 @@ button{font-family:inherit}
 .panel-head-row h3{margin:0}
 .prefs-body{display:flex;flex-direction:column;gap:18px;margin-top:16px;padding-top:14px;border-top:1px solid var(--rule-2)}
 .prefs-sec>b{display:block;font-size:13px;font-weight:600;color:var(--ink);margin-bottom:8px}
+
+/* ---------- JLPT 映射、活用变形、汉字词族与同音反查弹窗 ---------- */
+.jlpt-list{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.jlpt-row{
+  display:grid;grid-template-columns:42px 136px 1fr auto;align-items:center;gap:12px;
+  padding:8px 12px;border-radius:var(--r-sm);border:1px solid var(--rule-2);background:var(--ctl-bg);
+  cursor:pointer;text-align:left;transition:border-color .25s,background-color .25s;
+}
+.jlpt-row:hover{border-color:var(--ctl-edge-hi);background:#fff}
+.jlpt-lv{font-size:13px;font-weight:700;color:var(--ink)}
+.jlpt-name{font-size:12px;color:var(--muted)}
+.jlpt-bar{height:6px;border-radius:99px;background:var(--rule-2);overflow:hidden}
+.jlpt-bar em{display:block;height:100%;background:var(--ink);border-radius:99px}
+.jlpt-cnt{font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+
+.conj-box{margin-top:12px;padding:10px 12px;border-radius:var(--r-sm);background:var(--ctl-bg);border:1px solid var(--rule-2);width:100%;max-width:440px}
+.conj-title{font-size:11px;color:var(--muted);margin-bottom:6px;text-align:left}
+.conj-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px 10px;text-align:left}
+.conj-grid span{display:flex;flex-direction:column;font-size:11.5px}
+.conj-grid em{font-style:normal;color:var(--muted);font-size:10.5px}
+.conj-grid b{font-weight:500;color:var(--ink)}
+
+.kj-char{
+  border:0;background:transparent;padding:0 1px;color:inherit;font:inherit;cursor:pointer;
+  border-bottom:1px dashed var(--ctl-edge-hi);transition:color .2s;
+}
+.kj-char:hover{color:var(--ink);background:var(--accent-soft);border-radius:3px}
+.lu-btn{margin-left:8px;height:22px;padding:0 8px;font-size:11px}
+
+.lu-scrim{
+  position:fixed;inset:0;z-index:80;background:rgba(17,20,24,.36);
+  display:flex;align-items:center;justify-content:center;padding:20px;
+  -webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);
+}
+.lu-dialog{
+  width:100%;max-width:560px;max-height:76vh;display:flex;flex-direction:column;
+  background:#fff;border-radius:var(--r-md);border:1px solid var(--ctl-edge);box-shadow:var(--shadow-lift);
+  overflow:hidden;
+}
+.lu-head{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid var(--rule-2)}
+.lu-head b{font-size:14px;color:var(--ink)}
+.lu-body{overflow-y:auto;padding:8px 14px}
+@media(max-width:600px){
+  .jlpt-row{grid-template-columns:38px 1fr auto}
+  .jlpt-bar{display:none}
+  .conj-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
 
 /* ---------- 专项训练（数字听写 / 生活场景 / 外来语） ---------- */
 .sp-wrap{max-width:720px;margin:0 auto}
