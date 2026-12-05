@@ -861,22 +861,25 @@
     deckRetries: {},      /* 学习卡片本轮回炉计数 */
     reviewRetries: {},    /* 复习卡片本轮回炉计数 */
     blind: null,          /* 磨耳朵盲听连播状态 */
-    specialTab: 'num',    /* 专项训练子标签：num / scene / kata */
+    specialTab: 'num',    /* 专项训练子标签：num / scene / kata / conj / confuse */
     numCat: 'all',        /* 数字听写类别：all / num / yen / date / time / counter */
+    numLevel: 'auto',     /* 数字听写难度：auto / basic / mid / full */
     numMode: 'input',     /* 数字听写作答方式：input / choice */
     numCur: null,         /* 当前数字听写题目 */
     numStat: { n: 0, ok: 0, streak: 0, totalMs: 0 },
+    numWeak: {},          /* 各类错误权重 */
     sceneId: 'konbini',   /* 当前生活场景 ID */
     scenePhase: 'list',   /* 生活场景练法：list / card / quiz */
     sceneDeck: null,
     sceneQuiz: null,
-    kataFilter: 'all',    /* 外来语筛选：all / up / mid / hi / unlearned */
+    kataFilter: 'progress',/* 外来语筛选：progress / all / up / mid / hi / unlearned */
     kataPhase: 'quiz',    /* 外来语练法：list / card / quiz */
     kataDeck: null,
     kataQuiz: null,
-    conjScope: 'all',     /* 活用变形范围：all / verb / adj / learned */
+    conjScope: 'progress',/* 活用变形范围：progress / verb / adj / all */
     conjQuiz: null,
     confuseCat: 'trans',  /* 易混专项：trans（自他动词） / adv（副词与拟声词） */
+    advScope: 'progress', /* 副词/拟声词范围：progress / all */
     confusePhase: 'list',
     confuseDeck: null,
     confuseQuiz: null
@@ -2793,25 +2796,49 @@
     return (te === 1 ? 'じゅう' : JP_D[te] + 'じゅう') + (JP_MINS[u] || (JP_D[u] + 'ふん'));
   }
   function randInt(a, b) { return a + Math.floor(Math.random() * (b - a + 1)); }
+  function effectiveNumLevel() {
+    if (state.numLevel && state.numLevel !== 'auto') return state.numLevel;
+    var prog = userProgressLesson();
+    if (prog <= 15) return 'basic';
+    if (prog <= 48) return 'mid';
+    return 'full';
+  }
+  function pickNumCatWeighted(cats) {
+    var w = state.numWeak || {}, total = 0;
+    var weights = cats.map(function (c) { var wt = 1 + (w[c] || 0); total += wt; return wt; });
+    var r = Math.random() * total;
+    for (var i = 0; i < cats.length; i++) {
+      r -= weights[i];
+      if (r <= 0) return cats[i];
+    }
+    return cats[0];
+  }
   function genNumItem(cat) {
     var cats = ['num', 'yen', 'date', 'time', 'counter'];
-    var c = (cat && cat !== 'all') ? cat : cats[randInt(0, cats.length - 1)];
+    var c = (cat && cat !== 'all') ? cat : pickNumCatWeighted(cats);
+    var lv = effectiveNumLevel();
     var label = '', tts = '', display = '', accepts = [], hint = '', dis = [];
     if (c === 'num') {
-      var poolN = [randInt(11, 99), randInt(100, 999), randInt(1000, 9999), [300, 600, 800, 3000, 8000, 12500, 34800][randInt(0, 6)]];
+      var poolN = lv === 'basic'
+        ? [randInt(11, 99), randInt(1, 9) * 100, randInt(100, 999)]
+        : (lv === 'mid'
+          ? [randInt(11, 99), randInt(100, 999), randInt(1000, 9999), [300, 600, 800, 3000, 8000][randInt(0, 4)]]
+          : [randInt(100, 999), randInt(1000, 9999), randInt(10000, 99999), [300, 600, 800, 3000, 8000, 12500, 34800][randInt(0, 6)]]);
       var n = poolN[randInt(0, poolN.length - 1)];
       label = '数字'; tts = jpNum(n); display = String(n);
       accepts = [String(n)]; hint = '输入阿拉伯数字，如 3800';
       dis = [n + 100, Math.max(1, n - 10), n * 10, n + 200].map(function (x) { return String(x); });
     } else if (c === 'yen') {
-      var yenPool = [108, 150, 298, 380, 490, 650, 880, 1280, 1480, 1980, 2400, 3200, 3980, 4800, 6500, 8400, 12800, 29800];
-      var y = Math.random() < 0.6 ? yenPool[randInt(0, yenPool.length - 1)] : randInt(1, 95) * 100 + [0, 50, 80][randInt(0, 2)];
+      var yenPool = lv === 'basic'
+        ? [100, 150, 200, 350, 500, 800, 1200, 1500, 2000, 3000]
+        : [108, 150, 298, 380, 490, 650, 880, 1280, 1480, 1980, 2400, 3200, 3980, 4800, 6500, 8400, 12800, 29800];
+      var y = (lv === 'full' && Math.random() < 0.4) ? (randInt(1, 95) * 100 + [0, 50, 80][randInt(0, 2)]) : yenPool[randInt(0, yenPool.length - 1)];
       label = '金额'; tts = jpNum(y) + 'えん'; display = y.toLocaleString() + ' 円';
       accepts = [String(y), y + '円', y + '元']; hint = '输入金额数字即可，如 1480';
       dis = [y + 100, Math.max(10, y - 100), y + 1000, Math.round(y / 10) * 10 + 50].map(function (x) { return x.toLocaleString() + ' 円'; });
     } else if (c === 'date') {
       var m = randInt(1, 12);
-      var specialDays = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 14, 20, 24, randInt(11, 28)];
+      var specialDays = lv === 'basic' ? [1, 2, 3, 5, 10, 11, 12, 15, 25] : [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 14, 20, 24, randInt(11, 28)];
       var d = specialDays[randInt(0, specialDays.length - 1)];
       label = '日期'; tts = JP_MONTHS[m] + jpDay(d); display = m + '月' + d + '日';
       accepts = [m + '/' + d, m + '-' + d, m + '.' + d, m + '月' + d + '日', m + '月' + d];
@@ -2824,7 +2851,7 @@
       ];
     } else if (c === 'time') {
       var h = randInt(1, 12);
-      var mins = [0, 5, 10, 15, 20, 30, 40, 45, 50];
+      var mins = lv === 'basic' ? [0, 15, 30, 45] : [0, 5, 10, 15, 20, 30, 40, 45, 50];
       var mm = mins[randInt(0, mins.length - 1)];
       var mStr = pad2(mm);
       label = '时间'; tts = JP_HOURS[h] + jpMin(mm); display = h + ':' + mStr;
@@ -2839,20 +2866,21 @@
       ];
     } else {
       var sub = randInt(0, 2);
+      var maxCnt = lv === 'basic' ? 5 : 10;
       if (sub === 0) {
-        var pn = randInt(1, 10);
+        var pn = randInt(1, maxCnt);
         var pKana = ['', 'ひとり', 'ふたり', 'さんにん', 'よにん', 'ごにん', 'ろくにん', 'しちにん', 'はちにん', 'きゅうにん', 'じゅうにん'][pn];
         label = '人数'; tts = pKana; display = pn + '人';
         accepts = [String(pn), pn + '人']; hint = '输入数字即可，如 2';
         dis = [1, 2, 4, 7].filter(function (x) { return x !== pn; }).concat([pn + 1]).slice(0, 4).map(function (x) { return x + '人'; });
       } else if (sub === 1) {
-        var fn = randInt(1, 10);
+        var fn = randInt(1, maxCnt);
         var fKana = ['', 'いっかい', 'にかい', 'さんがい', 'よんかい', 'ごかい', 'ろっかい', 'ななかい', 'はっかい', 'きゅうかい', 'じゅっかい'][fn];
         label = '楼层'; tts = fKana; display = fn + '楼 (' + fn + '階)';
         accepts = [String(fn), fn + '楼', fn + '层', fn + '階']; hint = '输入数字即可，如 3';
         dis = [1, 3, 6, 8].filter(function (x) { return x !== fn; }).concat([fn + 2]).slice(0, 4).map(function (x) { return x + '楼 (' + x + '階)'; });
       } else {
-        var gn = randInt(1, 10);
+        var gn = randInt(1, maxCnt);
         var gKana = ['', 'ひとつ', 'ふたつ', 'みっつ', 'よっつ', 'いつつ', 'むっつ', 'ななつ', 'やっつ', 'ここのつ', 'とお'][gn];
         label = '数量'; tts = gKana; display = gn + '个';
         accepts = [String(gn), gn + '个']; hint = '输入数字即可，如 4';
@@ -2887,8 +2915,14 @@
     cur.correct = ok;
     cur.elapsed = elapsedMs(cur.shownAt) || (Date.now() - cur.shownAt);
     state.numStat.n++;
-    if (ok) { state.numStat.ok++; state.numStat.streak++; }
-    else { state.numStat.streak = 0; }
+    if (!state.numWeak) state.numWeak = {};
+    if (ok) {
+      state.numStat.ok++; state.numStat.streak++;
+      if ((state.numWeak[cur.cat] || 0) > 0) state.numWeak[cur.cat]--;
+    } else {
+      state.numStat.streak = 0;
+      state.numWeak[cur.cat] = Math.min(6, (state.numWeak[cur.cat] || 0) + 2);
+    }
     if (cur.elapsed > 0 && cur.elapsed < 30000) state.numStat.totalMs += cur.elapsed;
     render();
   }
@@ -2899,6 +2933,8 @@
     }
     var cur = state.numCur, st = state.numStat;
     var cats = [['all', '全部随机'], ['num', '数字'], ['yen', '金额'], ['date', '日期'], ['time', '时间'], ['counter', '量词(人/楼/个)']];
+    var lvNames = { basic: '入门', mid: '进阶', full: '全真' };
+    var lvs = [['auto', '随进度(' + lvNames[effectiveNumLevel()] + ')'], ['basic', '入门'], ['mid', '进阶'], ['full', '全真']];
     var bar = '<div class="sp-bar">' +
       '<div class="sp-chips">' + cats.map(function (x) {
         return '<button class="chip ' + (state.numCat === x[0] ? 'on' : '') + '" data-numcat="' + x[0] + '">' + x[1] + '</button>';
@@ -2906,7 +2942,10 @@
       '<div class="sp-chips">' +
       '<button class="chip ' + (state.numMode === 'input' ? 'on' : '') + '" data-nummode="input">听写输入</button>' +
       '<button class="chip ' + (state.numMode === 'choice' ? 'on' : '') + '" data-nummode="choice">四选一</button>' +
-      '</div></div>';
+      '</div></div>' +
+      '<div class="sp-bar" style="margin-top:-6px"><div class="sp-chips">' + lvs.map(function (x) {
+        return '<button class="chip ' + (state.numLevel === x[0] ? 'on' : '') + '" data-numlv="' + x[0] + '">' + x[1] + '</button>';
+      }).join('') + '</div></div>';
 
     var avg = st.n ? (st.totalMs / st.n / 1000).toFixed(1) + 's' : '--';
     var rate = st.n ? Math.round((st.ok / st.n) * 100) + '%' : '--';
@@ -2951,6 +2990,31 @@
       '<div class="kbd-hint"><kbd>Enter</kbd> 提交/下一题 · <kbd>S</kbd>/<kbd>R</kbd> 重听' + (state.numMode === 'choice' ? ' · <kbd>1</kbd>-<kbd>4</kbd> 选择' : '') + '</div></div>';
   }
 
+  /* 用户当前已学到的最大课次（至少为 1） */
+  function userProgressLesson() {
+    var maxL = store.last || 1;
+    Object.keys(DATA).forEach(function (k) {
+      var n = +k;
+      if (n <= maxL) return;
+      var list = DATA[k] || [];
+      for (var i = 0; i < list.length; i++) {
+        if (lvOf(list[i]) > 0) { maxL = n; break; }
+      }
+    });
+    return maxL;
+  }
+  /* 弱项优先抽样：错得多、未掌握的排在前面，同时保留随机性 */
+  function pickByWeakFirst(cards, cap) {
+    var weak = [], unmastered = [], mastered = [];
+    shuffle(cards.slice()).forEach(function (c) {
+      var w = c.w;
+      if (errOf(w) > 0) weak.push(c);
+      else if (lvOf(w) < LV_MAX) unmastered.push(c);
+      else mastered.push(c);
+    });
+    weak.sort(function (a, b) { return errOf(b.w) - errOf(a.w); });
+    return weak.concat(unmastered, mastered).slice(0, cap);
+  }
   /* 片假名外来语池提取（自动从 DATA 筛选纯片假名词条，去重） */
   var kataCache = null;
   function allKataWords() {
@@ -2970,11 +3034,12 @@
     return out;
   }
   function kataPoolFiltered() {
-    var all = allKataWords(), f = state.kataFilter || 'all';
+    var all = allKataWords(), f = state.kataFilter || 'progress', prog = userProgressLesson();
+    if (f === 'progress') return all.filter(function (c) { return c.lesson <= prog; });
     if (f === 'up') return all.filter(function (c) { return c.lesson <= 48; });
     if (f === 'mid') return all.filter(function (c) { return c.lesson >= 49 && c.lesson <= 80; });
     if (f === 'hi') return all.filter(function (c) { return c.lesson >= 81; });
-    if (f === 'unlearned') return all.filter(function (c) { return lvOf(c.w) < LV_MAX; });
+    if (f === 'unlearned') return all.filter(function (c) { return c.lesson <= prog && lvOf(c.w) < LV_MAX; });
     return all;
   }
   function activeSceneObj() {
@@ -2985,7 +3050,7 @@
     if (!cards.length) return { qs: [], i: 0, score: 0, proCount: 0, wrong: [], stat: {}, total: {} };
     var cap = quizQn(cards.length);
     if (isKata && (!cap || cap > 30)) cap = Math.min(cards.length, 20);
-    var picked = shuffle(cards.slice()).slice(0, cap);
+    var picked = pickByWeakFirst(cards, cap);
     var words = picked.map(function (c) { return c.w; });
     var types = isKata
       ? QUIZ_TYPES.filter(function (t) { return !t.needKanji && (t.id !== 'listen' || ('speechSynthesis' in window)); })
@@ -3029,40 +3094,46 @@
     ['みつける', '見つける', '动2(他)', '找到、发现（主动找）', '配对：自动词「見つかる (みつかる)」· 仕事を見つける']
   ];
   var advCache = null;
-  function allAdverbWords() {
-    if (advCache) return advCache;
-    var out = [], seen = {};
-    Object.keys(DATA).forEach(function (k) {
-      var n = +k;
-      (DATA[k] || []).forEach(function (w, i) {
-        var pos = w[2] || '', ka = w[0] || '';
-        var isOnomat = /^(..)\1$/.test(ka) || /^[ぁ-んァ-ン]+[っッ][ぁ-んァ-ン]+り$/.test(ka) || /^[ぁ-んァ-ン]+ん[ぁ-んァ-ン]+り$/.test(ka);
-        if (!/副/.test(pos) && !isOnomat) return;
-        var key = keyOf(w);
-        if (seen[key]) return;
-        seen[key] = 1;
-        out.push({ lesson: n, w: w, i: i, pro: false });
+  function allAdverbWords(scope) {
+    if (!advCache) {
+      var out = [], seen = {};
+      Object.keys(DATA).forEach(function (k) {
+        var n = +k;
+        (DATA[k] || []).forEach(function (w, i) {
+          var pos = w[2] || '', ka = w[0] || '';
+          var isOnomat = /^(..)\1$/.test(ka) || /^[ぁ-んァ-ン]+[っッ][ぁ-んァ-ン]+り$/.test(ka) || /^[ぁ-んァ-ン]+ん[ぁ-んァ-ン]+り$/.test(ka);
+          if (!/副/.test(pos) && !isOnomat) return;
+          var key = keyOf(w);
+          if (seen[key]) return;
+          seen[key] = 1;
+          out.push({ lesson: n, w: w, i: i, pro: false });
+        });
       });
-    });
-    advCache = out;
-    return out;
+      advCache = out;
+    }
+    if (scope === 'progress') {
+      var prog = userProgressLesson();
+      return advCache.filter(function (c) { return c.lesson <= prog; });
+    }
+    return advCache;
   }
 
   /* 活用变形测验 */
   function buildConjQuiz(scope) {
-    var pool = [];
+    var pool = [], prog = userProgressLesson();
     Object.keys(DATA).forEach(function (k) {
+      var n = +k;
+      if (scope === 'progress' && n > prog) return;
       (DATA[k] || []).forEach(function (w) {
-        if (scope === 'learned' && lvOf(w) <= 0) return;
         var pos = w[2] || '';
         if (scope === 'verb' && !/动/.test(pos)) return;
         if (scope === 'adj' && !/形/.test(pos)) return;
         var c = conjugateWord(w);
-        if (c) pool.push({ lesson: +k, w: w, conj: c });
+        if (c) pool.push({ lesson: n, w: w, conj: c });
       });
     });
     if (!pool.length) return { qs: [], i: 0, score: 0 };
-    var picked = shuffle(pool).slice(0, 20);
+    var picked = pickByWeakFirst(pool, 20);
     var qs = picked.map(function (x) {
       var f = x.conj.forms[randInt(0, x.conj.forms.length - 1)];
       var opts = [f.val];
@@ -3078,8 +3149,8 @@
   }
   function viewSpecialConj() {
     if (!state.conjQuiz) state.conjQuiz = buildConjQuiz(state.conjScope);
-    var q = state.conjQuiz;
-    var scopes = [['all', '全部词类'], ['verb', '仅动词'], ['adj', '仅形容词'], ['learned', '仅已学词汇']];
+    var q = state.conjQuiz, prog = userProgressLesson();
+    var scopes = [['progress', '已学进度 (1–' + prog + '课)'], ['verb', '全书动词'], ['adj', '全书形容词'], ['all', '全部词类']];
     var bar = '<div class="sp-bar"><div class="sp-chips">' + scopes.map(function (s) {
       return '<button class="chip ' + (state.conjScope === s[0] ? 'on' : '') + '" data-conjscope="' + s[0] + '">' + s[1] + '</button>';
     }).join('') + '</div></div>';
@@ -3116,28 +3187,32 @@
 
     if (isScene) {
       var listS = (typeof LIFE_SCENES !== 'undefined') ? LIFE_SCENES : [];
-      var curS = activeSceneObj();
+      var curS = activeSceneObj(), progS = userProgressLesson();
+      var recMap = { konbini: progS <= 24, restaurant: progS <= 24, transit: progS > 12 && progS <= 48, trash: progS > 12 && progS <= 48, hospital: progS > 24, admin: progS > 24 };
       title = curS.name;
       cards = curS.words.map(function (w, i) { return { lesson: 0, w: w, i: i, pro: false }; });
       headBar = '<div class="sp-scenes">' + listS.map(function (sc) {
         var doneN = sc.words.filter(function (w) { return lvOf(w) >= LV_MAX; }).length;
+        var rec = recMap[sc.id] ? ' · 推荐' : '';
         return '<button class="sp-scard ' + (sc.id === curS.id ? 'on' : '') + '" data-scene="' + sc.id + '">' +
-          '<b>' + esc(sc.name) + '</b><span>' + doneN + '/' + sc.words.length + ' 掌握</span></button>';
+          '<b>' + esc(sc.name) + '</b><span>' + doneN + '/' + sc.words.length + ' 掌握' + rec + '</span></button>';
       }).join('') + '</div>';
     } else if (isConf) {
-      var isTrans = state.confuseCat === 'trans';
+      var isTrans = state.confuseCat === 'trans', progA = userProgressLesson();
       title = isTrans ? '自他动词配对' : '副词与拟声拟态词';
       cards = isTrans
         ? TRANS_WORDS.map(function (w, i) { return { lesson: 0, w: w, i: i, pro: false }; })
-        : allAdverbWords();
+        : allAdverbWords(state.advScope);
       headBar = '<div class="sp-bar"><div class="sp-chips">' +
         '<button class="chip ' + (isTrans ? 'on' : '') + '" data-confcat="trans">自他动词配对</button>' +
         '<button class="chip ' + (!isTrans ? 'on' : '') + '" data-confcat="adv">副词 / 拟声拟态词</button>' +
+        (!isTrans ? '<button class="chip ' + (state.advScope === 'progress' ? 'on' : '') + '" data-advscope="' + (state.advScope === 'progress' ? 'all' : 'progress') + '">' + (state.advScope === 'progress' ? '进度 1–' + progA + '课' : '全部课程') + '</button>' : '') +
         '</div><span class="head-cnt">共 ' + cards.length + ' 词</span></div>';
     } else {
       title = '片假名外来语';
       cards = kataPoolFiltered();
-      var filters = [['all', '全部'], ['unlearned', '未掌握'], ['up', '初级'], ['mid', '中级'], ['hi', '高级']];
+      var progK = userProgressLesson();
+      var filters = [['progress', '已学进度 (1–' + progK + '课)'], ['unlearned', '进度内未掌握'], ['up', '初级'], ['mid', '中级'], ['hi', '高级'], ['all', '全部']];
       headBar = '<div class="sp-bar"><div class="sp-chips">' + filters.map(function (f) {
         return '<button class="chip ' + (state.kataFilter === f[0] ? 'on' : '') + '" data-kataf="' + f[0] + '">' + f[1] + '</button>';
       }).join('') + '</div><span class="head-cnt">共 ' + cards.length + ' 词</span></div>';
@@ -4062,6 +4137,8 @@
     }
     var nc = t.closest('[data-numcat]');
     if (nc) { state.numCat = nc.dataset.numcat; nextNumQuestion(true); return; }
+    var nlv = t.closest('[data-numlv]');
+    if (nlv) { state.numLevel = nlv.dataset.numlv; nextNumQuestion(true); return; }
     var nm = t.closest('[data-nummode]');
     if (nm) {
       state.numMode = nm.dataset.nummode;
@@ -4138,6 +4215,13 @@
       render();
       return;
     }
+    var advBtn = t.closest('[data-advscope]');
+    if (advBtn) {
+      state.advScope = advBtn.dataset.advscope;
+      state.confuseDeck = null; state.confuseQuiz = null; state.idx = 0; state.flipped = false;
+      render();
+      return;
+    }
     var csBtn = t.closest('[data-conjscope]');
     if (csBtn) {
       state.conjScope = csBtn.dataset.conjscope;
@@ -4170,7 +4254,7 @@
     var spW = t.closest('[data-spword]');
     if (spW) {
       var wList = state.specialTab === 'scene' ? activeSceneObj().words
-        : (state.specialTab === 'confuse' ? (state.confuseCat === 'trans' ? TRANS_WORDS : allAdverbWords().map(function (c) { return c.w; }))
+        : (state.specialTab === 'confuse' ? (state.confuseCat === 'trans' ? TRANS_WORDS : allAdverbWords(state.advScope).map(function (c) { return c.w; }))
         : kataPoolFiltered().map(function (c) { return c.w; }));
       var wwS = wList[+spW.dataset.spword];
       if (wwS) speak(wwS[0]);
@@ -4178,7 +4262,7 @@
     }
     if (t.closest('#spBlindBtn')) {
       var bPool = state.specialTab === 'scene' ? activeSceneObj().words
-        : (state.specialTab === 'confuse' ? (state.confuseCat === 'trans' ? TRANS_WORDS : allAdverbWords().map(function (c) { return c.w; }))
+        : (state.specialTab === 'confuse' ? (state.confuseCat === 'trans' ? TRANS_WORDS : allAdverbWords(state.advScope).map(function (c) { return c.w; }))
         : kataPoolFiltered().map(function (c) { return c.w; }));
       var bTit = state.specialTab === 'scene' ? activeSceneObj().name
         : (state.specialTab === 'confuse' ? (state.confuseCat === 'trans' ? '自他动词配对' : '副词与拟声词') : '片假名外来语');
