@@ -2809,7 +2809,7 @@
       '</div></div>';
 
     if (!cards.length) {
-      return '<div class="review-wrap">' + headBar + modeBar + '<div class="empty"><b>当前筛选下暂无词条</b></div></div>';
+      return '<div class="sp-wrap">' + headBar + modeBar + '<div class="empty"><b>当前筛选下暂无词条</b></div></div>';
     }
 
     if (phase === 'list') {
@@ -2824,7 +2824,7 @@
           '<span class="dot lv' + lv + '" title="' + ['未学习', '忘记', '模糊', '掌握'][lv] + '"></span>' +
           '</div>';
       }).join('');
-      return '<div class="review-wrap">' + headBar + modeBar + '<div class="word-list">' + rows + '</div></div>';
+      return '<div class="sp-wrap">' + headBar + modeBar + '<div class="word-list">' + rows + '</div></div>';
     }
 
     if (phase === 'card') {
@@ -2835,7 +2835,7 @@
       }
       var dk = state[deckKey];
       if (state.idx >= dk.length) {
-        return '<div class="review-wrap">' + headBar + modeBar +
+        return '<div class="sp-wrap">' + headBar + modeBar +
           '<div class="result"><div class="score">' + dk.length + '<small> / 张</small></div>' +
           '<p>' + esc(title) + ' 单词卡已完成一轮</p>' +
           '<div class="continue-row" style="justify-content:center;margin-top:22px">' +
@@ -2845,7 +2845,7 @@
       var curC = dk[state.idx];
       if (!state.cardShownAt) state.cardShownAt = Date.now();
       var pct = Math.round((state.idx / dk.length) * 100);
-      return '<div class="review-wrap">' + headBar + modeBar +
+      return '<div class="sp-wrap">' + headBar + modeBar +
         '<div class="study"><div class="study-head"><div class="prog"><div class="prog-top"><b>' + esc(title) + '</b><span data-k="count">' + (state.idx + 1) + ' / ' + dk.length + '</span></div>' +
         '<div class="track"><em data-k="bar" style="width:' + pct + '%"></em></div></div></div>' +
         '<div class="card-scene"><button class="arrow card-nav prev" id="prevBtn"' + (state.idx === 0 ? ' disabled' : '') + '>‹</button>' +
@@ -2861,7 +2861,7 @@
     if (!state[qKey]) state[qKey] = buildSpecialQuiz(cards, !isScene);
     var q = state[qKey];
     if (q.i >= q.qs.length) {
-      return '<div class="review-wrap">' + headBar + modeBar +
+      return '<div class="sp-wrap">' + headBar + modeBar +
         '<div class="q-card result"><div class="score">' + q.score + '<small> / ' + q.qs.length + '</small></div>' +
         '<p>' + esc(title) + ' 测验完成</p>' +
         wrongListHtml(q.wrong) +
@@ -2878,7 +2878,7 @@
         '<span class="' + (jpOpt ? 'jp' : '') + '">' + esc(optLabel(cur, o)) + '</span></button>';
     }).join('');
     var fb = revealed ? (cur.correct ? '正确' : '正确答案：' + esc(answerText(cur))) : '';
-    return '<div class="review-wrap">' + headBar + modeBar +
+    return '<div class="sp-wrap">' + headBar + modeBar +
       '<div class="quiz"><div class="quiz-head"><span>' + esc(title) + ' · 第 ' + (q.i + 1) + ' / ' + q.qs.length + ' 题</span>' +
       '<span class="q-badge">' + tm.label + '</span></div>' +
       '<div class="q-card">' + pt.prompt + (pt.tip ? '<div class="q-tip">' + pt.tip + '</div>' : '') +

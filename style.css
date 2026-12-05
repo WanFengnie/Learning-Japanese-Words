@@ -986,7 +986,8 @@ button{font-family:inherit}
 .prefs-sec>b{display:block;font-size:13px;font-weight:600;color:var(--ink);margin-bottom:8px}
 
 /* ---------- 专项训练（数字听写 / 生活场景 / 外来语） ---------- */
-.sp-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;max-width:720px;margin:0 auto 14px}
+.sp-wrap{max-width:720px;margin:0 auto}
+.sp-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:0 0 14px}
 .sp-chips{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .num-input-box{margin:16px auto 0;max-width:340px}
 .num-input{
