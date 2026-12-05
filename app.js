@@ -42,12 +42,15 @@
   var QN_CHOICES = [10, 20, 30, 0];  /* 0 = 本课/本池全部词 */
 
   /* ---------- 间隔重复 ---------- */
-  /* 掌握后复习间隔（天）：step 为掌握后第几次成功（从 1 起），查表用 step-1 */
-  var INTERVALS = [3, 7, 15, 30, 60, 120, 240];
+  /* 掌握后复习间隔（天）：4 档走完或连续秒答跳出末档即自动转为熟词归档 */
+  var INTERVALS = [3, 10, 30, 90];
   var HOUR = 3600000, DAY = 86400000;
   /* 每日目标默认次数，以及可选档位 */
   var DAILY_GOAL = 30;
   var GOAL_CHOICES = [20, 30, 50, 100];
+  /* 每日到期复习默认上限（避免积压雪崩），0 = 不限 */
+  var DEFAULT_REV_CAP = 30;
+  var REV_CAP_CHOICES = [20, 30, 50, 0];
 
   /* ---------- 存储 ---------- */
   var migrated = false;   /* 迁移后立即落盘 */
@@ -185,10 +188,11 @@
     return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
   }
   function todayStr() { return dateStr(); }
-  function bumpToday() {
+  function bumpToday(isRevDone) {
     var t = todayStr();
-    if (!store.today || store.today.date !== t) store.today = { date: t, n: 0 };
+    if (!store.today || store.today.date !== t) store.today = { date: t, n: 0, rev: 0 };
     store.today.n++;
+    if (isRevDone) store.today.rev = (store.today.rev || 0) + 1;
     /* 按日累计，用于打卡与目标进度 */
     if (!store.history) store.history = {};
     store.history[t] = (store.history[t] || 0) + 1;
@@ -203,6 +207,18 @@
   }
   function todayCount() {
     return (store.today && store.today.date === todayStr()) ? store.today.n : 0;
+  }
+  function todayRevCount() {
+    return (store.today && store.today.date === todayStr()) ? (store.today.rev || 0) : 0;
+  }
+  function revCap() {
+    var c = store.settings.revCap;
+    return c === undefined ? DEFAULT_REV_CAP : c;
+  }
+  function todayRevLeft() {
+    if (state.revCapBypass) return 999999;
+    var c = revCap();
+    return c > 0 ? Math.max(0, c - todayRevCount()) : 999999;
   }
   /* 连续打卡天数；今日未练则从昨日起算 */
   function streakDays() {
@@ -227,6 +243,7 @@
   function errOf(w) { var m = recOf(w); return m ? (m.err || 0) : 0; }
   function dueOf(w) { var m = recOf(w); return m ? (m.due || 0) : 0; }
   function isPro(w) { return lvOf(w) >= LV_MAX; }
+  function isGrad(w) { var m = recOf(w); return !!(m && m.grad); }
   function proNeed() { return store.settings.proNeed || PRO_NEED; }
   /* 由掌握度分数推等级：满分为 3，1~2 分为 2，0 分为 1 */
   function lvAfterScore(score) {
@@ -287,24 +304,54 @@
     } else {
       ok = 0; err++; fast = 0;                      /* 遗忘：归零 */
     }
-    var nl = lvAfterScore(ok);
+    var nl = lvAfterScore(ok), grad = false;
     if (shortened) {
       step = Math.max(step, 1);
       due = Date.now() + Math.max(1, Math.round(ivDays(step) / 2)) * DAY;
     } else if (nl >= LV_MAX) {
       step = wasPro ? proStepAfterOk(prev, isSlow) : step + 1;
       if (!isSlow && err === 0 && fast >= 2) {
-        step = Math.min(INTERVALS.length, step + 1); /* 连续秒答加速跳档 */
+        step = step + 1; /* 连续秒答加速跳档 */
+      }
+      if (wasPro && step > INTERVALS.length) {
+        grad = true;
+        step = INTERVALS.length;
+        due = 0;
+      } else if (step > INTERVALS.length) {
+        step = INTERVALS.length;
       }
     } else if (wasPro) {
       step = lapseStep(prev);
     }                                               /* 待巩固保留 step */
     var factor = intervalFactor(err, isSlow ? el : 0);
     if (due === null) due = dueAfter(nl, step, factor);
-    store.marks[k] = { lv: nl, t: Date.now(), learnedAt: learnedAt(prev) || Date.now(), masteredAt: nl >= LV_MAX && !wasPro ? Date.now() : (prev.masteredAt || 0), reviewedAt: prev.reviewedAt || 0, ok: ok, step: step, err: err, fast: fast, due: due, od: od };
-    bumpToday();
+    store.marks[k] = { lv: nl, t: Date.now(), learnedAt: learnedAt(prev) || Date.now(), masteredAt: nl >= LV_MAX && !wasPro ? Date.now() : (prev.masteredAt || 0), reviewedAt: prev.reviewedAt || 0, ok: ok, step: step, err: err, fast: fast, grad: grad, due: due, od: od };
+    bumpToday(wasPro && state.mode === 'review');
     saveStore();
-    return { lv: nl, ok: ok, need: need, promoted: nl >= LV_MAX && !wasPro, left: Math.max(0, need - ok), capped: capped, shortened: shortened };
+    return { lv: nl, ok: ok, need: need, promoted: nl >= LV_MAX && !wasPro, graduated: grad, left: Math.max(0, need - ok), capped: capped, shortened: shortened };
+  }
+  /* 熟词归档：不再主动提醒，仍可在已掌握词库手动恢复 */
+  function graduateWord(w) {
+    var k = keyOf(w), prev = recOf(w) || {}, need = proNeed();
+    store.marks[k] = {
+      lv: LV_MAX, t: Date.now(), learnedAt: learnedAt(prev) || Date.now(),
+      masteredAt: prev.masteredAt || Date.now(), reviewedAt: Date.now(),
+      ok: need, step: INTERVALS.length, err: 0, fast: prev.fast || 0, grad: true, due: 0, od: prev.od || ''
+    };
+    bumpToday(state.mode === 'review');
+    saveStore();
+    toast('「' + w[0] + '」已归档为熟词，不再主动提醒', 'pro');
+  }
+  /* 手动恢复复习：取消归档并立即加入到期队列 */
+  function ungraduateWord(w) {
+    var k = keyOf(w), prev = recOf(w) || {}, need = proNeed();
+    store.marks[k] = {
+      lv: LV_MAX, t: Date.now(), learnedAt: learnedAt(prev) || Date.now(),
+      masteredAt: prev.masteredAt || Date.now(), reviewedAt: prev.reviewedAt || 0,
+      ok: need, step: 1, err: prev.err || 0, fast: 0, grad: false, due: Date.now(), od: prev.od || ''
+    };
+    saveStore();
+    toast('「' + w[0] + '」已恢复到期复习');
   }
   /* 测验答错：打回待巩固，ok 清零，err +1，连续秒答归零 */
   function markQuizWrong(w) {
@@ -411,7 +458,7 @@
     return { total: list.length, learned: learned, mastered: mastered, pro: mastered };
   }
   function globalStats() {
-    var total = 0, learned = 0, mastered = 0, review = 0, dueNow = 0, proDueNow = 0, seen = {}, now = Date.now();
+    var total = 0, learned = 0, mastered = 0, review = 0, dueNow = 0, proDueNow = 0, proGrad = 0, seen = {}, now = Date.now();
     Object.keys(DATA).forEach(function (k) {
       (DATA[k] || []).forEach(function (w) {
         total++;
@@ -423,7 +470,8 @@
         learned++;
         if (lv >= LV_MAX) {
           mastered++;
-          if (dueOf(w) <= now) proDueNow++;
+          if (isGrad(w)) proGrad++;
+          else if (dueOf(w) <= now) proDueNow++;
         } else {
           review++;
           if (dueOf(w) <= now) dueNow++;
@@ -432,7 +480,7 @@
     });
     return {
       total: total, learned: learned, mastered: mastered, review: review,
-      dueNow: dueNow, proDueNow: proDueNow, allDueNow: dueNow + proDueNow,
+      dueNow: dueNow, proDueNow: proDueNow, proGrad: proGrad, allDueNow: dueNow + proDueNow,
       pro: mastered, proSample: Math.min(mastered, PRO_SAMPLE)
     };
   }
@@ -509,7 +557,8 @@
     var raw = proPoolAllRaw();
     if (!state.reviewDueOnly) return raw;
     var now = Date.now();
-    return raw.filter(function (c) { return dueOf(c.w) <= now; });
+    var left = todayRevLeft();
+    return raw.filter(function (c) { return !isGrad(c.w) && dueOf(c.w) <= now; }).slice(0, left);
   }
   function proPool() {
     return proPoolAll().slice(0, PRO_SAMPLE);
@@ -768,6 +817,7 @@
     reviewSort: 'err',    /* 列表排序：err 错得多优先 / due 到期最近 / lesson 按课次 */
     reviewFilter: 'all',  /* 列表筛选：all / due 已到期 / err 错 ≥ 2 */
     reviewDueOnly: true,  /* 到期复习默认只练已到期的词 */
+    revCapBypass: false,  /* 临时突破今日复习上限 */
     revFiltersOpen: false,/* 课程/时间筛选面板是否展开 */
     quizOptsOpen: false,  /* 测验题型与词数设置面板是否展开 */
     homePrefsOpen: false, /* 首页学习偏好设置是否展开 */
@@ -915,20 +965,26 @@
     var curLesson = (last && DATA[last]) ? last : 1;
     var curMeta = META[curLesson] ? (' · ' + esc(META[curLesson])) : '';
     var prefOpen = !!state.homePrefsOpen;
+    var revLeft = todayRevLeft();
+    var revPlan = Math.min(s.proDueNow, revLeft);
+    var revSub = s.proDueNow
+      ? (revLeft === 0 ? '今日上限已达 · 剩余 ' + s.proDueNow + ' 词待后续分批' : '今日待复习：' + revPlan + ' 词' + (s.proDueNow > revPlan ? '（共 ' + s.proDueNow + ' 到期）' : ''))
+      : '今日到期词汇已全部复习';
 
     return '<div class="home">' +
       '<div class="home-hero"><h2>学习概览</h2></div>' +
       '<div class="kpis">' +
       '<div class="kpi k5"><b>' + s.pro + '</b><span>已掌握</span></div>' +
-      '<div class="kpi k3"><b>' + s.proDueNow + '</b><span>待复习</span></div>' +
+      '<div class="kpi k3"><b>' + revPlan + '</b><span>今日待复习</span></div>' +
       '<div class="kpi"><b>' + s.review + '</b><span>错词数</span></div>' +
       '<div class="kpi k4"><b>' + tc + '<small> / ' + goal + '</small></b><span>今日练习 · 连续 ' + stk + ' 天</span></div>' +
       '</div>' +
       '<div class="panel task-panel"><h3>今日待办</h3>' +
       '<div class="task-list">' +
       '<div class="task-row">' +
-      '<div class="task-info"><b>1. 到期复习</b><span>' + (s.proDueNow ? '待复习：' + s.proDueNow + ' 词' : '今日到期词汇已全部复习') + '</span></div>' +
-      (s.proDueNow ? '<button class="btn primary" data-nav="review">开始复习 (' + s.proDueNow + ')</button>' : '<span class="task-done">已完成</span>') +
+      '<div class="task-info"><b>1. 到期复习</b><span>' + revSub + '</span></div>' +
+      (revPlan ? '<button class="btn primary" data-nav="review">开始复习 (' + revPlan + ')</button>'
+        : (s.proDueNow ? '<button class="btn" data-nav="review">继续加练</button>' : '<span class="task-done">已完成</span>')) +
       '</div>' +
       '<div class="task-row">' +
       '<div class="task-info"><b>2. 错词强化</b><span>' + (s.review ? '未掌握：' + s.review + ' 词' : '暂无错词') + '</span></div>' +
@@ -954,6 +1010,10 @@
         '<div class="prefs-sec"><b>每日练习目标</b>' +
         '<div class="seg" id="goalSeg">' + GOAL_CHOICES.map(function (n) {
           return '<button data-goal="' + n + '" class="' + (goal === n ? 'on' : '') + '">' + n + ' 次 / 天</button>';
+        }).join('') + '</div></div>' +
+        '<div class="prefs-sec"><b>每日复习上限</b><p class="panel-note">防止积压过多导致复习压力过大，超出部分将在后续天数分批提醒。</p>' +
+        '<div class="seg" id="revCapSeg">' + REV_CAP_CHOICES.map(function (n) {
+          return '<button data-revcap="' + n + '" class="' + (revCap() === n ? 'on' : '') + '">' + (n ? n + ' 词 / 天' : '不限') + '</button>';
         }).join('') + '</div></div>' +
         '</div>'
       ) : '') +
@@ -996,10 +1056,11 @@
     if (!state.reviewLesson && !hasReviewTimeFilters()) return globalStats();
     var due = duePoolRaw(), pro = proPoolAllRaw(), now = Date.now();
     var dueNow = due.filter(function (c) { return dueOf(c.w) <= now; }).length;
-    var proDueNow = pro.filter(function (c) { return dueOf(c.w) <= now; }).length;
+    var proDueNow = pro.filter(function (c) { return !isGrad(c.w) && dueOf(c.w) <= now; }).length;
+    var proGrad = pro.filter(function (c) { return isGrad(c.w); }).length;
     return {
       review: due.length, pro: pro.length, proSample: Math.min(pro.length, PRO_SAMPLE),
-      dueNow: dueNow, proDueNow: proDueNow, allDueNow: dueNow + proDueNow
+      dueNow: dueNow, proDueNow: proDueNow, proGrad: proGrad, allDueNow: dueNow + proDueNow
     };
   }
   /* 课程筛选下拉：按册分组，列出池中有词的课，当前选中课始终保留 */
@@ -1100,6 +1161,16 @@
     var s = globalStats();
     var rawLen = (scope === 'pro' ? proPoolAllRaw() : duePoolRaw()).length;
     if (scope === 'pro' && state.reviewDueOnly && rawLen > 0) {
+      var st = revStats();
+      if (st.proDueNow > 0 && todayRevLeft() === 0) {
+        return '<div class="review-wrap">' + revTabs(scope) + emptyModeBar() +
+          '<div class="empty"><b>今日复习上限（' + revCap() + ' 词）已完成</b>' +
+          '<p>剩余 ' + st.proDueNow + ' 个到期词将在后续天数分批提醒，避免一次积压过多。</p>' +
+          '<div class="continue-row" style="justify-content:center;margin-top:20px">' +
+          '<button class="btn primary" id="revBypassBtn">继续加练一轮</button>' +
+          '<button class="btn" data-rphase="list">已掌握词库</button>' +
+          '</div></div></div>';
+      }
       return '<div class="review-wrap">' + revTabs(scope) + emptyModeBar() +
         '<div class="empty"><b>今日到期词汇已全部复习完成</b>' +
         '<p>当前无到期词，已掌握的 ' + rawLen + ' 个词将在各自周期到达后自动加入复习队列。</p>' +
@@ -1292,7 +1363,7 @@
 
     head += '<div class="track"><em data-k="bar" style="width:' + pct + '%"></em></div></div>' +
       '<div class="toggles">' +
-      (isReview ? '' : '<button class="chip ' + (store.settings.shuffle ? 'on' : '') + '" id="shuffleBtn">随机顺序</button>') +
+      (isReview ? (isPro ? '<button class="chip" id="gradCurBtn" title="不再主动提醒，可在已掌握词库手动恢复 (G)">熟词归档</button>' : '') : '<button class="chip ' + (store.settings.shuffle ? 'on' : '') + '" id="shuffleBtn">随机顺序</button>') +
       '<button class="chip ' + (hideKanji ? 'on' : '') + '" id="hideBtn">隐藏汉字</button>' +
       (store.settings.showPro ? '<button class="chip on" id="proToggle">显示已掌握</button>' : '') +
       (!isReview ? '<button class="chip" id="restartBtn" title="回到第 1 张"' + (state.idx > 0 ? '' : ' hidden') + '>从头</button>' : '') +
@@ -1427,7 +1498,7 @@
 
     var qs = composeQuiz(words, types, distractorWords, function (w) {
       return lessonMap[keyOf(w)] || state.lesson || 1;
-    });
+    }, scope === 'pro');
 
     spokenKey = '';
     return {
@@ -1447,18 +1518,21 @@
     var fast = isFast ? (prev.fast || 0) + 1 : 0;
     var step = proStepAfterOk(prev, isSlow);
     if (!isSlow && err === 0 && fast >= 2) {
-      step = Math.min(INTERVALS.length, step + 1);
+      step = step + 1;
     }
+    var grad = step > INTERVALS.length;
+    if (grad) step = INTERVALS.length;
     var factor = intervalFactor(err, isSlow ? el : 0);
     store.marks[keyOf(w)] = {
       learnedAt: learnedAt(prev) || Date.now(),
       masteredAt: prev.masteredAt || 0,
       reviewedAt: prev.reviewedAt || 0,
       lv: LV_MAX, t: Date.now(), ok: proNeed(), step: step,
-      err: err, fast: fast, due: dueAfter(LV_MAX, step, factor), od: prev.od || ''
+      err: err, fast: fast, grad: grad, due: grad ? 0 : dueAfter(LV_MAX, step, factor), od: prev.od || ''
     };
-    bumpToday();
+    bumpToday(true);
     saveStore();
+    return grad;
   }
   /* 掌握复习答错：打回待巩固，err +1，连续秒答归零 */
   function demoteFromPro(w) {
@@ -1468,9 +1542,9 @@
       masteredAt: prev.masteredAt || 0,
       reviewedAt: prev.reviewedAt || 0,
       lv: 1, t: Date.now(), ok: 0, step: lapseStep(prev),
-      err: (prev.err || 0) + 1, fast: 0, due: dueAfter(1, 0), od: prev.od || ''
+      err: (prev.err || 0) + 1, fast: 0, grad: false, due: dueAfter(1, 0), od: prev.od || ''
     };
-    bumpToday();
+    bumpToday(state.mode === 'review');
     saveStore();
     toast('「' + w[0] + '」已收入错词本', 'back');
   }
@@ -1491,11 +1565,11 @@
     e.done++;
     if (ok) e.ok++; else e.wrong++;
     var total = (sess.total && sess.total[k]) || e.done;
-    var left = Math.max(0, total - e.done), kept = false;
+    var left = Math.max(0, total - e.done), kept = false, grad = false;
     if (!ok && e.wrong === 1) {
       if (isPro(cur.item)) demoteFromPro(cur.item); else markQuizWrong(cur.item);
     } else if (ok && !left && !e.wrong && isPro(cur.item)) {
-      keepPro(cur.item, e.maxEl || el); kept = true; cur.note = '掌握';
+      grad = keepPro(cur.item, e.maxEl || el); kept = true; cur.note = grad ? '已归档' : '掌握';
     } else {
       if (ok) decErr(cur.item);
       bumpToday();          /* 其余题仅计练习量 */
@@ -1505,7 +1579,7 @@
       if (sess.wrong) sess.wrong.push({ lesson: cur.lesson, w: cur.item, type: cur.type });
       scheduleRetryQuestion(sess, cur);
     }
-    cur.proRev = { kept: kept, left: left, failed: e.wrong > 0 };
+    cur.proRev = { kept: kept, grad: grad, left: left, failed: e.wrong > 0 };
   }
 
   function reviewPick(pi) {
@@ -1604,9 +1678,10 @@
         fb = cur.correct ? '轮内巩固通过' : '正确答案：' + esc(answerText(cur)) + '（稍后将继续巩固）';
       } else if (cur.correct) {
         fb = '正确';
-        if (cur.proRev) fb += cur.proRev.kept ? ' · 全部答对，已安排下次复习'
+        if (cur.proRev) fb += cur.proRev.grad ? ' · 已熟练归档，不再主动提醒'
+          : (cur.proRev.kept ? ' · 全部答对，已安排下次复习'
           : (cur.proRev.failed ? ' · 本轮已答错，收入错词本'
-            : (cur.proRev.left ? ' · 本词还剩 ' + cur.proRev.left + ' 题' : ' · 留在错词本'));
+            : (cur.proRev.left ? ' · 本词还剩 ' + cur.proRev.left + ' 题' : ' · 留在错词本')));
         else if (cur.pro) fb += ' · 本词 ' + cur.pro.ok + '/' + cur.pro.need +
           (cur.pro.promoted ? '，全部答对，已掌握' : (cur.pro.left ? '（还剩 ' + cur.pro.left + ' 题）' : '，本轮未全对，留在错词本'));
       } else {
@@ -1624,9 +1699,10 @@
       (pt.tip ? '<div class="q-tip">' + pt.tip + '</div>' : '') +
       (cur.type === 'inkana' ? inputHtml(cur, revealed) : '<div class="opts">' + opts + '</div>') +
       '<div class="quiz-foot"><div class="feedback ' + (revealed ? (cur.correct ? 'ok' : 'no') : '') + '">' + fb + '</div>' +
+      (!revealed && scope === 'pro' && !cur.isRetry ? '<button class="btn" id="gradCurBtn" title="不再主动提醒，可在已掌握词库手动恢复 (G)">熟词归档</button>' : '') +
       (revealed ? '<button class="btn dark" id="quizNext">' + (q.i + 1 >= q.qs.length ? '看结果' : '下一题') + '</button>'
         : (cur.type === 'inkana' ? '<button class="btn dark" id="kanaSubmit">提交</button>' : '')) +
-      '</div></div><div class="kbd-hint"><kbd>1</kbd>-<kbd>4</kbd> 选择 · <kbd>Enter</kbd> 提交/下一题 · <kbd>S</kbd>/<kbd>R</kbd> 发音</div></div>';
+      '</div></div><div class="kbd-hint"><kbd>1</kbd>-<kbd>4</kbd> 选择 · <kbd>Enter</kbd> 提交/下一题 · <kbd>S</kbd>/<kbd>R</kbd> 发音' + (scope === 'pro' ? ' · <kbd>G</kbd> 熟词归档' : '') + '</div></div>';
   }
 
   /* ---------- 复习：词条列表（整池总览） ---------- */
@@ -1636,7 +1712,8 @@
     var now = Date.now();
     var filter = state.reviewFilter || 'all';
     var shown = all.filter(function (c) {
-      if (filter === 'due') return dueOf(c.w) <= now;
+      if (filter === 'due') return !isGrad(c.w) && dueOf(c.w) <= now;
+      if (filter === 'grad') return isGrad(c.w);
       if (filter === 'err') return errOf(c.w) >= 2;
       return true;
     });
@@ -1652,15 +1729,16 @@
     if (!all.length) {
       if (state.reviewLesson || hasReviewTimeFilters()) return viewReviewEmpty(scope);
       return '<div class="review-wrap">' + head +
-        '<div class="empty"><b>' + (scope === 'pro' ? '还没有掌握词' : '待巩固池已清空') + '</b>' +
+        '<div class="empty"><b>' + (scope === 'pro' ? '暂无已掌握词汇' : '暂无错词') + '</b>' +
         '<p>' + (scope === 'pro'
-          ? '词累计满 ' + proNeed() + ' 分后进入掌握池，此处按到期时间排列'
-          : '标记为「遗忘 / 记住」或答错的词会进入此处，按错误次数和到期时间排列') + '</p></div></div>';
+          ? '在课程学习或测验中掌握的词汇将收录于此。'
+          : '卡片标记为「忘记 / 模糊」或测验答错的词汇将收录于此。') + '</p></div></div>';
     }
 
-    var dueNow = 0, errSum = 0, err2 = 0;
+    var dueNow = 0, errSum = 0, err2 = 0, gradCnt = 0;
     all.forEach(function (c) {
-      if (dueOf(c.w) <= now) dueNow++;
+      if (isGrad(c.w)) gradCnt++;
+      else if (dueOf(c.w) <= now) dueNow++;
       var e = errOf(c.w);
       errSum += e;
       if (e >= 2) err2++;
@@ -1678,6 +1756,7 @@
       '<span class="rl-grp"><em>筛选</em>' +
       chip('data-rfilter', 'all', filter === 'all', '全部 ' + all.length) +
       chip('data-rfilter', 'due', filter === 'due', '已到期 ' + dueNow) +
+      (scope === 'pro' ? chip('data-rfilter', 'grad', filter === 'grad', '已归档 ' + gradCnt) : '') +
       chip('data-rfilter', 'err', filter === 'err', '错 ≥ 2 · ' + err2) +
       '</span></div>';
 
@@ -1687,22 +1766,25 @@
       '<button class="btn" id="listToBlindBtn">盲听连播</button></span>' : '';
 
     var sum = '<div class="rl-sum"><b>' + (scope === 'pro' ? '已掌握词库' : '错词列表') + ' ' + all.length + ' 词</b>' +
-      '<span>' + (dueNow ? dueNow + ' 已到期' : '暂无到期') + (err2 ? ' · ' + err2 + ' 错 ≥ 2' : '') + '</span>' +
+      '<span>' + (dueNow ? dueNow + ' 已到期' : '暂无到期') + (gradCnt ? ' · ' + gradCnt + ' 已归档' : '') + (err2 ? ' · ' + err2 + ' 错 ≥ 2' : '') + '</span>' +
       opsHtml + '</div>';
 
     var rows = shown.map(function (c) {
-      var w = c.w, lv = lvOf(w), err = errOf(w), ok = okOf(w), due = dueOf(w);
+      var w = c.w, lv = lvOf(w), err = errOf(w), ok = okOf(w), due = dueOf(w), gr = isGrad(w);
       var hasKanji = w[1] && w[1] !== w[0];
       var meta = '';
       if (scope === 'pro' || lv >= LV_MAX) meta += '<span class="rl-ok" title="掌握度分数 / 升掌握满分值">掌握度 ' + ok + '/' + proNeed() + '</span>';
       else if (ok) meta += '<span class="rl-ok" title="已得 ' + ok + ' 分，满 ' + proNeed() + ' 分升掌握">掌握度 ' + ok + '/' + proNeed() + '</span>';
       if (err) meta += '<span class="rl-err" title="累计答错 ' + err + ' 次">错 ' + err + '</span>';
+      var dueCell = gr
+        ? '<button class="chip on" data-ungrad="' + esc(keyOf(w)) + '" title="点击恢复到期复习" style="height:24px;padding:0 8px;font-size:11px">已归档 · 恢复</button>'
+        : '<span class="rl-due' + (due <= now ? ' now' : '') + '">' + dueLabel(due) + '</span>';
       return '<div class="wl-row rl-row" data-rkey="' + esc(keyOf(w)) + '">' +
         '<span class="wl-idx">' + c.lesson + '</span>' +
         '<span class="wl-main"><span class="wl-kana">' + esc(w[0]) + (hasKanji ? '<em>' + esc(w[1]) + '</em>' : '') + '</span>' +
         '<div class="wl-mean">' + esc(w[3]) + '</div></span>' +
         meta +
-        '<span class="rl-due' + (due <= now ? ' now' : '') + '">' + dueLabel(due) + '</span>' +
+        dueCell +
         '<span class="dot lv' + lv + '" title="' + ['未学习', '忘记', '模糊', '掌握'][lv] + '"></span>' +
         '</div>';
     }).join('');
@@ -2286,13 +2368,15 @@
     return { type: type, item: item, opts: opts, answer: answer, picked: null, correct: false, pro: null };
   }
 
-  /* 组装一轮题目：每词遍历全部勾选题型（无表记的词跳过汉字题型），题序打乱 */
-  function composeQuiz(items, types, poolFor, lessonOf) {
+  /* 组装一轮题目：onePerWord 为 true 时每词随机抽 1 种题型（用于到期复习），否则遍历全部勾选题型 */
+  function composeQuiz(items, types, poolFor, lessonOf, onePerWord) {
     var qs = [], seen = {};
     shuffle(items.slice()).forEach(function (w) {
       if (seen[keyOf(w)]) return;      /* 同一个词只遍历一遍 */
       seen[keyOf(w)] = 1;
-      shuffle(types.filter(function (t) { return !t.needKanji || kanjiQuizOk(w); })).forEach(function (t) {
+      var avail = shuffle(types.filter(function (t) { return !t.needKanji || kanjiQuizOk(w); }));
+      if (onePerWord && avail.length > 1) avail = avail.slice(0, 1);
+      avail.forEach(function (t) {
         var q = makeQuestion(t.id, w, poolFor(w, t.id));
         q.lesson = lessonOf(w);
         qs.push(q);
@@ -2330,7 +2414,7 @@
     cards.forEach(function (c) { lessonMap[keyOf(c.w)] = c.lesson; });
     var qs = composeQuiz(words, types, distractorWords, function (w) {
       return lessonMap[keyOf(w)] || state.lesson || 1;
-    });
+    }, scope === 'pro');
     return {
       lesson: state.lesson, scope: state.mode === 'review' ? state.reviewScope : null,
       sig: 'wrong', qs: qs, i: 0, score: 0, proCount: 0, wrong: [],
@@ -2501,7 +2585,9 @@
       /* 已掌握词点「掌握」不降级 */
       res = markWord(w, lv, el);
     }
-    if (res && res.promoted) {
+    if (res && res.graduated) {
+      toast('「' + word[0] + '」已熟练归档，不再主动提醒', 'pro');
+    } else if (res && res.promoted) {
       toast('「' + word[0] + '」已满 ' + res.need + ' 分，标记为掌握', 'pro');
     } else if (res && wasPro && res.lv < LV_MAX) {
       toast('「' + word[0] + '」已退回待巩固，当前 ' + res.ok + ' 分', 'back');
@@ -2771,6 +2857,18 @@
       render();
       return;
     }
+    var ungrad = t.closest('[data-ungrad]');
+    if (ungrad) {
+      var uk = ungrad.dataset.ungrad;
+      var scU = state.reviewScope === 'pro' ? 'pro' : 'due';
+      var listU = reviewListPool(scU);
+      for (var ui = 0; ui < listU.length; ui++) {
+        if (keyOf(listU[ui].w) === uk) { ungraduateWord(listU[ui].w); break; }
+      }
+      state.reviewDeck = null; state.rquiz = null;
+      render();
+      return;
+    }
     var rkey = t.closest('#stage [data-rkey]');
     if (rkey) {
       var sc = state.reviewScope === 'pro' ? 'pro' : 'due';
@@ -2813,6 +2911,7 @@
         state.mode = 'review';
         state.reviewScope = (nav === 'review') ? 'pro' : 'due';
         state.reviewDueOnly = (nav === 'review');
+        state.revCapBypass = false;
         state.reviewPhase = 'quiz';
         state.reviewDeck = null;
         state.rquiz = null;
@@ -2933,6 +3032,38 @@
       store.settings.proNeed = +proBtn.dataset.pro;
       saveStore();
       render();
+      return;
+    }
+    var capBtn = t.closest('#revCapSeg [data-revcap]');
+    if (capBtn) {
+      store.settings.revCap = +capBtn.dataset.revcap;
+      state.revCapBypass = false;
+      saveStore();
+      render();
+      return;
+    }
+    if (t.closest('#revBypassBtn')) {
+      state.revCapBypass = true;
+      resetReviewSession();
+      return;
+    }
+    if (t.closest('#gradCurBtn')) {
+      if (state.mode === 'review' && state.reviewPhase === 'quiz' && state.rquiz) {
+        var gq = state.rquiz, gc = gq.qs[gq.i];
+        if (gc) {
+          graduateWord(gc.item);
+          gq.i++;
+          render();
+        }
+      } else if (state.mode === 'review' && state.reviewPhase === 'card' && state.reviewDeck) {
+        var gd = state.reviewDeck[state.idx];
+        if (gd) {
+          graduateWord(gd.w);
+          state.reviewDeck.splice(state.idx, 1);
+          state.flipped = false;
+          renderCard(true);
+        }
+      }
       return;
     }
     if (t.closest('#againBtn')) {
@@ -3337,6 +3468,9 @@
         var qs = state.mode === 'review' ? state.rquiz : state.quiz;
         if (qs && qs.qs && qs.qs[qs.i]) speak(qs.qs[qs.i].item[0]);
       }
+      if (e.key.toLowerCase() === 'g' && state.mode === 'review' && state.reviewScope === 'pro') {
+        var gb = $('#gradCurBtn'); if (gb) gb.click();
+      }
       if (e.key === 'Backspace' && document.getElementById('kanaBank') && !document.getElementById('quizNext')) {
         e.preventDefault();
         var bk = $('#kanaBack'); if (bk) bk.click();
@@ -3357,6 +3491,7 @@
       else if (e.key === '2') judge(2);
       else if (e.key === '3') judge(3);
       else if (e.key.toLowerCase() === 's' || e.key.toLowerCase() === 'r') { var w = currentCard(); if (w) speak(w[0]); }
+      else if (e.key.toLowerCase() === 'g' && state.mode === 'review' && state.reviewScope === 'pro') { var gb2 = $('#gradCurBtn'); if (gb2) gb2.click(); }
     }
   });
 
