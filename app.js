@@ -2933,8 +2933,8 @@
     }
     var cur = state.numCur, st = state.numStat;
     var cats = [['all', '全部随机'], ['num', '数字'], ['yen', '金额'], ['date', '日期'], ['time', '时间'], ['counter', '量词(人/楼/个)']];
-    var lvNames = { basic: '入门', mid: '进阶', full: '全真' };
-    var lvs = [['auto', '随进度(' + lvNames[effectiveNumLevel()] + ')'], ['basic', '入门'], ['mid', '进阶'], ['full', '全真']];
+    var lvNames = { basic: '入门', mid: '进阶', full: '高阶' };
+    var lvs = [['auto', '随进度(' + lvNames[effectiveNumLevel()] + ')'], ['basic', '入门'], ['mid', '进阶'], ['full', '高阶']];
     var bar = '<div class="sp-bar">' +
       '<div class="sp-chips">' + cats.map(function (x) {
         return '<button class="chip ' + (state.numCat === x[0] ? 'on' : '') + '" data-numcat="' + x[0] + '">' + x[1] + '</button>';
@@ -2990,15 +2990,17 @@
       '<div class="kbd-hint"><kbd>Enter</kbd> 提交/下一题 · <kbd>S</kbd>/<kbd>R</kbd> 重听' + (state.numMode === 'choice' ? ' · <kbd>1</kbd>-<kbd>4</kbd> 选择' : '') + '</div></div>';
   }
 
-  /* 用户当前已学到的最大课次（至少为 1） */
+  /* 用户当前已学到的最大课次：需该课已学词数达到一定比例，避免被高课次中的跨课重复词误判 */
   function userProgressLesson() {
-    var maxL = store.last || 1;
+    var maxL = 1;
     Object.keys(DATA).forEach(function (k) {
       var n = +k;
       if (n <= maxL) return;
       var list = DATA[k] || [];
+      if (!list.length) return;
+      var need = Math.min(5, Math.ceil(list.length * 0.25)), hit = 0;
       for (var i = 0; i < list.length; i++) {
-        if (lvOf(list[i]) > 0) { maxL = n; break; }
+        if (lvOf(list[i]) > 0 && ++hit >= need) { maxL = n; break; }
       }
     });
     return maxL;
