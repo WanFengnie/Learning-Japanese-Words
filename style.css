@@ -949,6 +949,42 @@ button{font-family:inherit}
   .kanji.len-10{font-size:20px}
 }
 
+/* ---------- 按课学二级子导航 & 板块头 & 今日任务 ---------- */
+.sub-nav{
+  display:flex;align-items:center;justify-content:center;gap:6px;margin:0 auto 20px;
+  padding:4px;border-radius:var(--pill);border:1px solid var(--ctl-edge);
+  background:var(--glass-bg);width:fit-content;max-width:100%;
+}
+.sub-nav button{
+  height:30px;padding:0 16px;border:0;border-radius:var(--pill);background:transparent;
+  color:var(--muted);font-size:12.5px;cursor:pointer;transition:color .25s,background-color .25s;
+}
+.sub-nav button:hover{color:var(--ink)}
+.sub-nav button.on{background:var(--ink);color:#fff;font-weight:500}
+
+.rev-head-row{
+  display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;
+  margin:0 0 14px;padding-bottom:10px;border-bottom:1px solid var(--rule-2);
+}
+.rev-head-row b{font-size:18px;font-weight:600;color:var(--ink)}
+.rev-head-row span{font-size:12.5px;color:var(--muted)}
+
+.task-list{display:flex;flex-direction:column;gap:10px;margin-top:12px}
+.task-row{
+  display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;
+  padding:12px 14px;border-radius:var(--r-sm);border:1px solid var(--rule-2);background:var(--ctl-bg);
+}
+.task-info{display:flex;flex-direction:column;gap:2px}
+.task-info b{font-size:14px;font-weight:600;color:var(--ink)}
+.task-info span{font-size:12px;color:var(--muted)}
+.task-btns{display:flex;gap:8px;flex-wrap:wrap}
+.task-done{font-size:12.5px;color:var(--green);font-weight:500}
+
+.panel-head-row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.panel-head-row h3{margin:0}
+.prefs-body{display:flex;flex-direction:column;gap:18px;margin-top:16px;padding-top:14px;border-top:1px solid var(--rule-2)}
+.prefs-sec>b{display:block;font-size:13px;font-weight:600;color:var(--ink);margin-bottom:8px}
+
 /* ---------- 盲听连播 / 磨耳朵浮条 ---------- */
 .blind-bar{
   max-width:720px;margin:0 auto 18px;padding:14px 18px;

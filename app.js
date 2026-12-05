@@ -489,10 +489,7 @@
     return out;
   }
   function duePool() {
-    var raw = duePoolRaw();
-    if (!state.reviewDueOnly) return raw;
-    var now = Date.now();
-    return raw.filter(function (c) { return dueOf(c.w) <= now; });
+    return duePoolRaw();
   }
   /* 掌握复习池：已掌握词按到期优先排序 */
   function proPoolAllRaw() {
@@ -770,10 +767,11 @@
     reviewPhase: 'quiz',  /* quiz = 做题检验（默认）；card = 翻卡重看；list = 词条列表 */
     reviewSort: 'err',    /* 列表排序：err 错得多优先 / due 到期最近 / lesson 按课次 */
     reviewFilter: 'all',  /* 列表筛选：all / due 已到期 / err 错 ≥ 2 */
-    reviewDueOnly: false, /* 仅练已到期的词（做题 / 翻卡 / 磨耳朵生效） */
-    revFiltersOpen: false,/* 复习页课程/时间筛选面板是否展开 */
-    quizOptsOpen: false,  /* 测验/复习做题题型与词数设置面板是否展开 */
-    reviewLesson: 0,      /* 复习课程范围：0 为全部课程，否则为课次；两池共用 */
+    reviewDueOnly: true,  /* 到期复习默认只练已到期的词 */
+    revFiltersOpen: false,/* 课程/时间筛选面板是否展开 */
+    quizOptsOpen: false,  /* 测验题型与词数设置面板是否展开 */
+    homePrefsOpen: false, /* 首页学习偏好设置是否展开 */
+    reviewLesson: 0,      /* 课程范围：0 为全部课程，否则为课次 */
     reviewTime: 'all',    /* 最近变为已掌握的时间：all / 10 / 30 / 60 分钟 / today / custom */
     reviewFrom: 0,
     reviewTo: 0,
@@ -844,24 +842,39 @@
   }
 
   /* ---------- 顶栏 ---------- */
+  function activeNavId() {
+    if (state.mode === 'home') return 'home';
+    if (state.mode === 'review') return state.reviewScope === 'pro' ? 'review' : 'weak';
+    return 'lesson';
+  }
   function renderTopbar() {
     var label = state.lesson ? ('第 ' + state.lesson + ' 课 ' + (META[state.lesson] || '')) : '选择一课开始';
     $('#crumb').innerHTML = state.lesson
       ? '<b>第 ' + state.lesson + ' 课</b><span class="jp">' + esc(META[state.lesson] || '') + '</span>'
       : '<b>' + label + '</b>';
 
-    var modes = [['home', '首页'], ['study', '学习'], ['quiz', '测验'], ['list', '词表'], ['review', '复习']];
-    $('#modes').innerHTML = modes.map(function (m) {
-      return '<button data-mode="' + m[0] + '" class="' + (state.mode === m[0] ? 'on' : '') + '">' + m[1] + '</button>';
+    var curNav = activeNavId();
+    var navs = [['home', '首页'], ['lesson', '按课学'], ['weak', '错词本'], ['review', '到期复习']];
+    $('#modes').innerHTML = navs.map(function (m) {
+      return '<button data-nav="' + m[0] + '" class="' + (curNav === m[0] ? 'on' : '') + '">' + m[1] + '</button>';
     }).join('');
     /* 同步移动端底部导航高亮 */
     var tb = document.getElementById('tabbar');
     if (tb) {
       Array.prototype.forEach.call(tb.children, function (b) {
-        if (b.dataset.mode === state.mode) b.classList.add('on');
+        if (b.dataset.nav === curNav) b.classList.add('on');
         else b.classList.remove('on');
       });
     }
+  }
+
+  /* 按课学二级子导航：背卡片 / 做测验 / 词表与磨耳朵 */
+  function lessonSubNav(active) {
+    return '<div class="sub-nav">' +
+      '<button data-mode="study" class="' + (active === 'study' ? 'on' : '') + '">背卡片</button>' +
+      '<button data-mode="quiz" class="' + (active === 'quiz' ? 'on' : '') + '">做测验</button>' +
+      '<button data-mode="list" class="' + (active === 'list' ? 'on' : '') + '">词表与磨耳朵</button>' +
+      '</div>';
   }
 
   /* ---------- 主区 ---------- */
@@ -869,9 +882,9 @@
     var stage = $('#stage');
     var pre = state.blind ? blindBarHtml() : '';
     if (state.query) { stage.innerHTML = pre + viewSearch(); return; }
-    if (state.mode === 'study') { stage.innerHTML = pre + viewStudy(); return; }
-    if (state.mode === 'quiz') { stage.innerHTML = pre + viewQuiz(); return; }
-    if (state.mode === 'list') { stage.innerHTML = pre + viewList(); return; }
+    if (state.mode === 'study') { stage.innerHTML = pre + lessonSubNav('study') + viewStudy(); return; }
+    if (state.mode === 'quiz') { stage.innerHTML = pre + lessonSubNav('quiz') + viewQuiz(); return; }
+    if (state.mode === 'list') { stage.innerHTML = pre + lessonSubNav('list') + viewList(); return; }
     if (state.mode === 'review') {
       stage.innerHTML = pre + (state.reviewPhase === 'card' ? viewStudy()
         : (state.reviewPhase === 'list' ? viewReviewList() : viewReviewQuiz()));
@@ -897,48 +910,54 @@
         '<i style="height:' + Math.round(pct * 100) + '%"></i><span>' + n + '</span></button>';
     }
 
-    var last = store.last;
-    var cont = last && DATA[last]
-      ? '<button class="btn primary" data-lesson="' + last + '" data-mode="study">继续第 ' + last + ' 课</button>'
-      : '<button class="btn primary" data-lesson="1" data-mode="study">从第 1 课开始</button>';
     var tc = todayCount(), goal = dailyGoal(), stk = streakDays();
+    var last = store.last;
+    var curLesson = (last && DATA[last]) ? last : 1;
+    var curMeta = META[curLesson] ? (' · ' + esc(META[curLesson])) : '';
+    var prefOpen = !!state.homePrefsOpen;
 
     return '<div class="home">' +
-      '<div class="home-hero">' +
-      '<h2>新标日单词记忆</h2>' +
-      '</div>' +
+      '<div class="home-hero"><h2>今日任务</h2></div>' +
       '<div class="kpis">' +
-      '<div class="kpi"><b>' + s.total + '</b><span>总词条</span></div>' +
-      '<div class="kpi k2"><b>' + s.learned + '</b><span>已学过</span></div>' +
-      '<div class="kpi k5"><b>' + s.pro + '</b><span>已掌握</span></div>' +
-      '<div class="kpi k3"><b>' + s.dueNow + '</b><span>今日待复习' + (s.review > s.dueNow ? ' / 共 ' + s.review : '') + '</span></div>' +
-      '<div class="kpi k4"><b>' + tc + '<small> / ' + goal + '</small></b><span>今日次数 · 连续 ' + stk + ' 天</span></div>' +
+      '<div class="kpi k5"><b>' + s.pro + '</b><span>已学会</span></div>' +
+      '<div class="kpi k3"><b>' + s.proDueNow + '</b><span>到期复习</span></div>' +
+      '<div class="kpi"><b>' + s.review + '</b><span>错词本</span></div>' +
+      '<div class="kpi k4"><b>' + tc + '<small> / ' + goal + '</small></b><span>今日练习 · 连续 ' + stk + ' 天</span></div>' +
       '</div>' +
+      '<div class="panel task-panel"><h3>按顺序学就行</h3>' +
+      '<div class="task-list">' +
+      '<div class="task-row">' +
+      '<div class="task-info"><b>1. 到期复习</b><span>' + (s.proDueNow ? '今天有 ' + s.proDueNow + ' 个已学会的词到时间了' : '今日到期的词已全部清完') + '</span></div>' +
+      (s.proDueNow ? '<button class="btn primary" data-nav="review">开始复习 (' + s.proDueNow + ')</button>' : '<span class="task-done">已完成 ✓</span>') +
+      '</div>' +
+      '<div class="task-row">' +
+      '<div class="task-info"><b>2. 消灭错词</b><span>' + (s.review ? '还有 ' + s.review + ' 个没记住的词' : '错词本已清空') + '</span></div>' +
+      (s.review ? '<button class="btn" data-nav="weak">去攻克 (' + s.review + ')</button>' : '<span class="task-done">已完成 ✓</span>') +
+      '</div>' +
+      '<div class="task-row">' +
+      '<div class="task-info"><b>3. 按课学新词</b><span>当前：第 ' + curLesson + ' 课' + curMeta + '</span></div>' +
+      '<div class="task-btns"><button class="btn" data-lesson="' + curLesson + '" data-mode="study">背卡片</button>' +
+      '<button class="btn" data-lesson="' + curLesson + '" data-mode="quiz">做测验</button></div>' +
+      '</div></div></div>' +
       '<div class="panel"><h3>课程进度<em>' + esc(book.name) + '</em></h3><div class="heat">' + heat + '</div></div>' +
-      '<div class="panel"><h3>开始学习<em></em></h3><div class="continue-row">' + cont +
-      '<button class="btn" data-lesson="' + (state.lesson || 1) + '" data-mode="quiz">本课测验</button>' +
-      '<button class="btn" data-mode="review" data-scope="due">学习待巩固词 (' + s.dueNow + ')</button>' +
-      '<button class="btn" data-mode="review" data-scope="pro">掌握复习 (' + s.proSample + ')</button>' +
-      '</div></div>' +
-      '<div class="panel"><h3>测验方式<em></em></h3>' +
-      '<p class="panel-note"></p>' +
-      '<div class="qtype-grid">' + qtypeCards() + '</div>' +
-      '<div class="panel-sub"><em>每轮词数</em>' + qnSeg() + '</div></div>' +
-      '<div class="panel"><h3>掌握机制</h3>' +
-      '<p class="panel-note"><b>卡片</b>：判「掌握」直接满分，判「记住」加 1 分，判「遗忘」清零；累计满 ' + proNeed() + ' 分即为掌握。' +
-      '<br><b>测验</b>：词的所有题型全部答对即为掌握，答错则留在待巩固。</p>' +
-      '<div class="seg" id="proSeg">' +
-      [2, 3, 4].map(function (n) {
-        return '<button data-pro="' + n + '" class="' + (proNeed() === n ? 'on' : '') + '">满分 ' + n + ' 分</button>';
-      }).join('') +
-      '</div></div>' +
-      '<div class="panel"><h3>每日目标<em>连续 ' + stk + ' 天</em></h3>' +
-      '<p class="panel-note">卡片判级、测验答题、复习做题各计一次，达标后继续练习同样计数。连续天数按自然日计算，中断一天即清零。<br>学习记录仅保存在本机，可通过侧栏「导出记录」备份。</p>' +
-      '<div class="seg" id="goalSeg">' +
-      GOAL_CHOICES.map(function (n) {
-        return '<button data-goal="' + n + '" class="' + (goal === n ? 'on' : '') + '">' + n + ' 次 / 天</button>';
-      }).join('') +
-      '</div></div>' +
+      '<div class="panel">' +
+      '<div class="panel-head-row"><h3>学习偏好设置</h3>' +
+      '<button class="chip ' + (prefOpen ? 'on' : '') + '" id="homePrefsToggle">' + (prefOpen ? '收起 ▴' : '展开设置 ▾') + '</button></div>' +
+      (prefOpen ? (
+        '<div class="prefs-body">' +
+        '<div class="prefs-sec"><b>默认测验题型</b><div class="qtype-grid">' + qtypeCards() + '</div>' +
+        '<div class="panel-sub"><em>每轮词数</em>' + qnSeg() + '</div></div>' +
+        '<div class="prefs-sec"><b>学会标准</b><p class="panel-note">卡片点「有印象」加 1 分，累计满几分算「已学会」（点「已学会」可直接通过）。</p>' +
+        '<div class="seg" id="proSeg">' + [2, 3, 4].map(function (n) {
+          return '<button data-pro="' + n + '" class="' + (proNeed() === n ? 'on' : '') + '">满 ' + n + ' 分</button>';
+        }).join('') + '</div></div>' +
+        '<div class="prefs-sec"><b>每日练习目标</b>' +
+        '<div class="seg" id="goalSeg">' + GOAL_CHOICES.map(function (n) {
+          return '<button data-goal="' + n + '" class="' + (goal === n ? 'on' : '') + '">' + n + ' 次 / 天</button>';
+        }).join('') + '</div></div>' +
+        '</div>'
+      ) : '') +
+      '</div>' +
       '</div>';
   }
 
@@ -1040,34 +1059,33 @@
     render();
   }
 
-  /* 复习区顶部第 1 排：待巩固 / 掌握复习 + 仅已到期开关 */
+  /* 板块标题头：错词本 / 到期复习各自独立，不再混用 */
   function revTabs(active) {
     var s = revStats();
-    var dueCnt = active === 'pro' ? s.proDueNow : s.dueNow;
-    var tip = dueCnt ? '到期 ' + dueCnt : '暂无到期';
-    return '<div class="rev-tabs">' +
-      '<button data-scope="due" class="' + (active === 'due' ? 'on' : '') + '">待巩固 <b>' + s.review + '</b></button>' +
-      '<button data-scope="pro" class="' + (active === 'pro' ? 'on' : '') + '">掌握复习 <b>' + (state.reviewPhase === 'card' ? s.proSample : s.pro) + '</b></button>' +
-      '<span class="rev-tip">' + tip + '</span>' +
-      '<button id="dueOnlyBtn" class="rev-due-btn ' + (state.reviewDueOnly ? 'on' : '') + '" title="开启后只练已到期的词，练完即清理">' +
-      (state.reviewDueOnly ? '仅已到期 ✓' : '仅已到期') + (dueCnt ? ' (' + dueCnt + ')' : '') + '</button>' +
-      '</div>';
+    if (active === 'pro') {
+      var pTip = s.proDueNow ? ('今日到期 ' + s.proDueNow + ' 词 · 已学会共 ' + s.pro + ' 词') : ('今日到期已清完 · 已学会共 ' + s.pro + ' 词');
+      return '<div class="rev-head-row"><b>到期复习</b><span>' + pTip + '</span></div>';
+    }
+    var wTip = s.review ? ('共 ' + s.review + ' 个还没学会的词') : '暂无错词';
+    return '<div class="rev-head-row"><b>错词本</b><span>' + wTip + '</span></div>';
   }
 
-  /* 复习区第 2 排：练法切换 + 折叠筛选开关 */
+  /* 练法栏：做题 / 翻卡 / 磨耳朵 / 列表 + 折叠筛选 */
   function revModeBar(active) {
+    var isPro = state.reviewScope === 'pro';
+    var s = revStats();
     var hasF = !!(state.reviewLesson || hasReviewTimeFilters());
     var open = state.revFiltersOpen || state.reviewTime === 'custom' || state.reviewedTime === 'custom';
     var filters = open
-      ? '<div class="rev-filters" aria-label="复习筛选">' +
+      ? '<div class="rev-filters" aria-label="筛选">' +
         '<label class="rev-filter rev-time-label">课程' + revLessonSelect() + '</label>' +
         revTimeSelect(false) + revTimeSelect(true) + '</div>'
       : '';
     return '<div class="rev-mode"><div class="rev-actions">' +
-      '<button data-rphase="quiz" class="' + (active === 'quiz' ? 'on' : '') + '">做题</button>' +
-      '<button data-rphase="card" class="' + (active === 'card' ? 'on' : '') + '">翻卡</button>' +
-      '<button data-rphase="list" class="' + (active === 'list' ? 'on' : '') + '">列表</button>' +
-      '<button id="blindRevBtn" title="对当前筛选池进行盲听连播">磨耳朵</button>' +
+      '<button data-rphase="quiz" class="' + (active === 'quiz' ? 'on' : '') + '">' + (isPro ? '做题复习' : '做题攻克') + '</button>' +
+      '<button data-rphase="card" class="' + (active === 'card' ? 'on' : '') + '">' + (isPro ? '翻卡复习' : '翻卡重背') + '</button>' +
+      '<button id="blindRevBtn" title="对当前词汇进行盲听连播">磨耳朵</button>' +
+      '<button data-rphase="list" class="' + (active === 'list' ? 'on' : '') + '">' + (isPro ? '全部已学会 (' + s.pro + ')' : '错词列表') + '</button>' +
       '<button id="revFilterToggle" class="rev-filter-btn ' + (hasF ? 'on' : '') + '">' +
       (hasF ? '筛选中' : '筛选') + (open ? ' ▴' : ' ▾') + '</button>' +
       '</div>' + filters + '</div>';
@@ -1081,20 +1099,20 @@
   function viewReviewEmpty(scope) {
     var s = globalStats();
     var rawLen = (scope === 'pro' ? proPoolAllRaw() : duePoolRaw()).length;
-    if (state.reviewDueOnly && rawLen > 0) {
+    if (scope === 'pro' && state.reviewDueOnly && rawLen > 0) {
       return '<div class="review-wrap">' + revTabs(scope) + emptyModeBar() +
-        '<div class="empty"><b>当前已到期的词已全部清理</b>' +
-        '<p>本池共 ' + rawLen + ' 个词，其余均未到期，将在各自复习周期到达后再出现。</p>' +
+        '<div class="empty"><b>今日到期复习已全部清完</b>' +
+        '<p>已学会的 ' + rawLen + ' 个词均未到期，到时间后会自动出现在这里。</p>' +
         '<div class="continue-row" style="justify-content:center;margin-top:20px">' +
-        '<button class="btn primary" id="dueOnlyOffBtn">查看全部（含未到期）</button>' +
-        '<button class="btn" data-rphase="list">去词条列表</button>' +
+        '<button class="btn primary" data-rphase="list">查看全部已学会</button>' +
+        '<button class="btn" data-mode="study" data-lesson="' + (state.lesson || 1) + '">去按课学</button>' +
         '</div></div></div>';
     }
     if (state.reviewLesson || hasReviewTimeFilters()) {
       return '<div class="review-wrap">' + revTabs(scope) + emptyModeBar() +
         '<div class="empty"><b>' + (state.reviewLesson ? '第 ' + state.reviewLesson + ' 课' : '') +
         (hasReviewTimeFilters() ? '所选时间条件下' : '') +
-        '没有' + (scope === 'pro' ? '已掌握' : '待巩固') + '的词</b>' +
+        '没有' + (scope === 'pro' ? '已学会' : '错词') + '</b>' +
         '<div class="continue-row" style="justify-content:center;margin-top:20px">' +
         (hasReviewTimeFilters() ? '<button class="btn" data-rtime-clear>清除时间筛选</button>' : '') +
         '<button class="btn primary" data-rlesson="0">查看全部课程</button>' +
@@ -1102,18 +1120,17 @@
     }
     if (scope === 'pro') {
       return '<div class="review-wrap">' + revTabs('pro') + emptyModeBar() +
-        '<div class="empty"><b>暂无已掌握的词</b><p>词累计满 ' + proNeed() + ' 分即为掌握（卡片判「掌握」直接满分，判「记住」加 1 分），此后不再出现在学习和测验中。<br>当前已掌握 <b>' + s.pro + '</b> / ' + s.total + ' 个词条。</p>' +
+        '<div class="empty"><b>还没有已学会的词</b><p>在「按课学」里把单词标记为「已学会」，或测验全对后，它们会按记忆周期自动进入这里复习。</p>' +
         '<div class="continue-row" style="justify-content:center;margin-top:20px">' +
-        '<button class="btn primary" data-mode="quiz" data-lesson="' + (state.lesson || 1) + '">去测验</button>' +
-        (s.dueNow ? '<button class="btn" data-mode="review" data-scope="due">复习待巩固 (' + s.dueNow + ')</button>' : '') +
+        '<button class="btn primary" data-mode="study" data-lesson="' + (state.lesson || 1) + '">去按课学</button>' +
+        (s.review ? '<button class="btn" data-mode="review" data-scope="due">去错词本 (' + s.review + ')</button>' : '') +
         '</div></div></div>';
     }
-    /* 待巩固池为空即无 0~2 分的词 */
     return '<div class="review-wrap">' + revTabs('due') + emptyModeBar() +
-      '<div class="empty"><b>待巩固池为空</b><p>卡片中标记「遗忘」「记住」的词，以及测验、复习中答错的词，会进入此处重练。<br>已掌握的 <b>' + s.pro + '</b> 个词位于「掌握复习」。</p>' +
+      '<div class="empty"><b>错词本已清空</b><p>背卡片点「不认识 / 有印象」，或测验答错的词，会自动收入错词本方便集中消灭。</p>' +
       '<div class="continue-row" style="justify-content:center;margin-top:20px">' +
-      (s.pro ? '<button class="btn primary" data-mode="review" data-scope="pro">掌握复习 (' + s.proSample + ')</button>' : '') +
-      '<button class="btn" data-mode="study" data-lesson="' + (state.lesson || 1) + '">去学习</button>' +
+      (s.proDueNow ? '<button class="btn primary" data-mode="review" data-scope="pro">去到期复习 (' + s.proDueNow + ')</button>' : '') +
+      '<button class="btn" data-mode="study" data-lesson="' + (state.lesson || 1) + '">去按课学</button>' +
       '</div></div></div>';
   }
 
@@ -1187,9 +1204,9 @@
       else rb.setAttribute('hidden', '');
     }
     var j1 = stage.querySelector('[data-k="j1"]');
-    if (j1 && j1.firstChild) j1.firstChild.nodeValue = '遗忘';
+    if (j1 && j1.firstChild) j1.firstChild.nodeValue = '不认识';
     var j3 = stage.querySelector('[data-k="j3"]');
-    if (j3 && j3.firstChild) j3.firstChild.nodeValue = '掌握';
+    if (j3 && j3.firstChild) j3.firstChild.nodeValue = '已学会';
     return true;
   }
 
@@ -1252,10 +1269,10 @@
       if (!cards.length) {
         var selNow = segSel(state.lesson);
         var baseN = segWords(state.lesson, selNow).length;
-        return '<div class="empty"><b>' + (selNow ? '所选生词表已全部掌握' : '本课已全部掌握') + '</b><p>' +
-          (selNow ? '所选生词表共 ' : '第 ' + state.lesson + ' 课的 ') + baseN + ' 个词均已掌握，不再出现在卡片学习中。<br>这些词可在「复习」中重温。</p>' +
+        return '<div class="empty"><b>' + (selNow ? '所选生词表已全部学会' : '本课已全部学会') + '</b><p>' +
+          (selNow ? '所选生词表共 ' : '第 ' + state.lesson + ' 课的 ') + baseN + ' 个词均已学会，不再出现在背卡片中。<br>这些词到时间后会自动出现在「到期复习」中。</p>' +
           '<div class="continue-row" style="justify-content:center;margin-top:20px">' +
-          '<button class="btn primary" data-mode="review" data-scope="pro">去掌握复习</button>' +
+          '<button class="btn primary" data-nav="review">去到期复习</button>' +
           '<button class="btn" id="showProBtn">仍要看一遍' + (selNow ? '所选范围' : '本课') + '</button>' +
           '</div></div>';
       }
@@ -1269,15 +1286,15 @@
     var hideKanji = store.settings.hideKanji;
 
     var head = isReview
-      ? '<div class="study-head"><div class="prog"><div class="prog-top"><b>' + (isPro ? '掌握复习' : '待巩固') + '</b><span data-k="count">' + (state.idx + 1) + ' / ' + cards.length + '</span></div>'
+      ? '<div class="study-head"><div class="prog"><div class="prog-top"><b>' + (isPro ? '翻卡复习' : '翻卡重背') + '</b><span data-k="count">' + (state.idx + 1) + ' / ' + cards.length + '</span></div>'
       : '<div class="study-head"><div class="prog"><div class="prog-top"><b>第 ' + state.lesson + ' 课 · ' + esc(META[state.lesson] || '') + '</b><span data-k="count">' + (state.idx + 1) + ' / ' + cards.length +
         studyProHint(state.lesson) + '</span></div>';
 
     head += '<div class="track"><em data-k="bar" style="width:' + pct + '%"></em></div></div>' +
       '<div class="toggles">' +
-      (isReview ? '' : '<button class="chip ' + (store.settings.shuffle ? 'on' : '') + '" id="shuffleBtn">打乱</button>') +
-      '<button class="chip ' + (hideKanji ? 'on' : '') + '" id="hideBtn">遮盖汉字</button>' +
-      (store.settings.showPro ? '<button class="chip on" id="proToggle">含掌握词</button>' : '') +
+      (isReview ? '' : '<button class="chip ' + (store.settings.shuffle ? 'on' : '') + '" id="shuffleBtn">随机顺序</button>') +
+      '<button class="chip ' + (hideKanji ? 'on' : '') + '" id="hideBtn">隐藏汉字</button>' +
+      (store.settings.showPro ? '<button class="chip on" id="proToggle">包含已学会</button>' : '') +
       (!isReview ? '<button class="chip" id="restartBtn" title="回到第 1 张"' + (state.idx > 0 ? '' : ' hidden') + '>从头</button>' : '') +
       '</div></div>';
 
@@ -1291,9 +1308,9 @@
       '<button class="arrow card-nav next" id="nextBtn">›</button>' +
       '</div>' +
       '<div class="judge">' +
-      '<button class="j1" data-lv="1" data-k="j1">' + ('遗忘') + '<small>1</small></button>' +
-      '<button class="j2" data-lv="2">记住<small>2</small></button>' +
-      '<button class="j3" data-lv="3" data-k="j3">' + ('掌握') + '<small>3</small></button>' +
+      '<button class="j1" data-lv="1" data-k="j1">不认识<small>1</small></button>' +
+      '<button class="j2" data-lv="2">有印象<small>2</small></button>' +
+      '<button class="j3" data-lv="3" data-k="j3">已学会<small>3</small></button>' +
       '</div>' +
       '<div class="kbd-hint"><kbd>空格</kbd>/<kbd>F</kbd> 翻转 · <kbd>←</kbd><kbd>→</kbd> 切换 · <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> 标记 · <kbd>S</kbd>/<kbd>R</kbd> 发音</div>' +
       '</div>';
@@ -1304,12 +1321,12 @@
     var isPro = isReview && state.reviewScope === 'pro';
     var s = globalStats();
     var otherBtn = isPro
-      ? (s.dueNow ? '<button class="btn" data-mode="review" data-scope="due">复习待巩固 (' + s.dueNow + ')</button>' : '')
-      : (s.pro ? '<button class="btn" data-mode="review" data-scope="pro">掌握复习 (' + s.proSample + ')</button>' : '');
+      ? (s.review ? '<button class="btn" data-nav="weak">去错词本 (' + s.review + ')</button>' : '')
+      : (s.proDueNow ? '<button class="btn" data-nav="review">去到期复习 (' + s.proDueNow + ')</button>' : '');
     return '<div class="result">' +
       '<div class="score">' + n + '<small> / 张</small></div>' +
-      '<p>' + (isPro ? '本轮掌握复习已完成，答对的词已更新复习时间' : isReview ? '本轮待巩固复习已完成' : '第 ' + state.lesson + ' 课已学完一轮') +
-      (isReview ? '' : '，本课已掌握 ' + st.mastered + ' / ' + st.total) + '</p>' +
+      '<p>' + (isPro ? '本轮到期复习已完成' : isReview ? '本轮错词重背已完成' : '第 ' + state.lesson + ' 课已学完一轮') +
+      (isReview ? '' : '，本课已学会 ' + st.mastered + ' / ' + st.total) + '</p>' +
       '<div class="continue-row" style="justify-content:center;margin-top:22px">' +
       '<button class="btn primary" id="againBtn">再来一轮</button>' +
       (isReview ? '' : '<button class="btn" data-mode="quiz" data-lesson="' + state.lesson + '">本课测验</button>' +
@@ -1455,7 +1472,7 @@
     };
     bumpToday();
     saveStore();
-    toast('「' + w[0] + '」已打回待巩固', 'back');
+    toast('「' + w[0] + '」已收入错词本', 'back');
   }
   /* 掌握复习按词结算：首次答错即打回待巩固并安排轮内重现；全部题型答对且仍为掌握态时推进一次间隔 */
   function proSettle(sess, cur, ok) {
@@ -1544,19 +1561,19 @@
         '<div class="q-card result">' +
         '<div class="score">' + q.score + '<small> / ' + q.qs.length + '</small></div>' +
         '<p>' + (q.scope === 'pro'
-          ? '掌握复习结束。全部题型答对的词保持掌握，答错过的词退回待巩固。'
-          : '待巩固复习结束。全部题型答对的词升为掌握，答错过的词留在待巩固。') +
-        (q.proCount ? '<br>本轮新掌握 <b>' + q.proCount + '</b> 个词，这些词不再出现在学习和课内测验中。' : '') +
-        (rate >= 90 ? '<br>正确率较高，可间隔几天再复习。' : rate >= 70 ? '<br>整体较好，部分错题仍需巩固。' : '<br>错题较多，可先用「翻卡重看」过一遍。') +
+          ? '本轮到期复习结束。全部答对的词已推迟到下个周期，答错的词已收入错词本。'
+          : '本轮错词攻克结束。全部答对的词已标记为「已学会」，其余继续留在错词本。') +
+        (q.proCount ? '<br>本轮新学会 <b>' + q.proCount + '</b> 个词。' : '') +
+        (rate >= 90 ? '<br>正确率很高，继续保持！' : rate >= 70 ? '<br>整体不错，错题再过一遍就稳了。' : '<br>错题较多，建议用「翻卡」再过一遍。') +
         '</p>' +
         '<div class="q-break">' + brkHtml + '</div>' +
         wrongListHtml(q.wrong) +
         '<div class="continue-row" style="justify-content:center;margin-top:22px">' +
         (q.wrong && q.wrong.length ? '<button class="btn primary" id="retryWrong">重练这 ' + q.wrong.length + ' 个错题</button>' : '') +
         '<button class="btn' + (q.wrong && q.wrong.length ? '' : ' primary') + '" id="againBtn">再来一轮</button>' +
-        '<button class="btn" data-rphase="card">翻卡重看</button>' +
-        (q.scope === 'pro' && globalStats().dueNow
-          ? '<button class="btn" data-mode="review" data-scope="due">待巩固 (' + globalStats().dueNow + ')</button>'
+        '<button class="btn" data-rphase="card">翻卡再看</button>' +
+        (q.scope === 'pro' && globalStats().review
+          ? '<button class="btn" data-nav="weak">去错词本 (' + globalStats().review + ')</button>'
           : '') +
         (!q.scope || q.scope === 'due'
           ? '<button class="btn" data-mode="quiz" data-lesson="' + (state.lesson || 1) + '">本课测验</button>'
@@ -1587,18 +1604,18 @@
         fb = cur.correct ? '轮内巩固通过' : '正确答案：' + esc(answerText(cur)) + '（稍后将继续巩固）';
       } else if (cur.correct) {
         fb = '正确';
-        if (cur.proRev) fb += cur.proRev.kept ? ' · 全部答对，保持掌握，复习时间已刷新'
-          : (cur.proRev.failed ? ' · 本轮已答错过，留在待巩固'
-            : (cur.proRev.left ? ' · 本词还剩 ' + cur.proRev.left + ' 题' : ' · 留在待巩固'));
-        else if (cur.pro) fb += ' · 本词题型 ' + cur.pro.ok + '/' + cur.pro.need +
-          (cur.pro.promoted ? '，全部答对，已掌握' : (cur.pro.left ? '（还剩 ' + cur.pro.left + ' 题）' : '，本轮未全对，留在待巩固'));
+        if (cur.proRev) fb += cur.proRev.kept ? ' · 全部答对，已安排下次复习'
+          : (cur.proRev.failed ? ' · 本轮已答错，收入错词本'
+            : (cur.proRev.left ? ' · 本词还剩 ' + cur.proRev.left + ' 题' : ' · 留在错词本'));
+        else if (cur.pro) fb += ' · 本词 ' + cur.pro.ok + '/' + cur.pro.need +
+          (cur.pro.promoted ? '，全部答对，已学会' : (cur.pro.left ? '（还剩 ' + cur.pro.left + ' 题）' : '，本轮未全对，留在错词本'));
       } else {
-        fb = '正确答案：' + esc(answerText(cur)) + (q.scope === 'pro' ? '（已打回待巩固）' : '（继续留在待巩固池）');
+        fb = '正确答案：' + esc(answerText(cur)) + (q.scope === 'pro' ? '（已收入错词本）' : '（留在错词本）');
       }
     }
 
     return '<div class="quiz">' + head +
-      '<div class="quiz-head"><span>' + (scope === 'pro' ? '掌握复习' : '待巩固') +
+      '<div class="quiz-head"><span>' + (scope === 'pro' ? '到期复习' : '错词本') +
       ' · 第 ' + (q.i + 1) + ' / ' + q.qs.length + ' 题' +
       '<span class="q-origin">' + esc(originLabel(cur.lesson, cur.item)) + '</span></span>' +
       '<span class="q-badge">' + tm.label + '</span></div>' + chips +
@@ -1669,7 +1686,7 @@
       '<button class="btn" id="listToCardBtn">翻卡</button>' +
       '<button class="btn" id="listToBlindBtn">磨耳朵</button></span>' : '';
 
-    var sum = '<div class="rl-sum"><b>' + (scope === 'pro' ? '掌握池' : '待巩固池') + ' ' + all.length + ' 词</b>' +
+    var sum = '<div class="rl-sum"><b>' + (scope === 'pro' ? '全部已学会' : '错词列表') + ' ' + all.length + ' 词</b>' +
       '<span>' + (dueNow ? dueNow + ' 已到期' : '暂无到期') + (err2 ? ' · ' + err2 + ' 错 ≥ 2' : '') + '</span>' +
       opsHtml + '</div>';
 
@@ -1686,7 +1703,7 @@
         '<div class="wl-mean">' + esc(w[3]) + '</div></span>' +
         meta +
         '<span class="rl-due' + (due <= now ? ' now' : '') + '">' + dueLabel(due) + '</span>' +
-        '<span class="dot lv' + lv + '" title="' + ['未学', '遗忘', '记住', '掌握'][lv] + '"></span>' +
+        '<span class="dot lv' + lv + '" title="' + ['未学', '不认识', '有印象', '已学会'][lv] + '"></span>' +
         '</div>';
     }).join('');
 
@@ -2351,7 +2368,7 @@
         '<div class="wl-mean">' + esc(w[3]) + '</div></span>' +
         '<span class="wl-pos">' + esc(w[2] || '') + '</span>' +
         (lv >= LV_MAX ? '<span class="wl-pro" title="掌握度满 ' + proNeed() + ' 分，仅在复习中复习">掌握</span>' : '') +
-        '<span class="dot lv' + lv + '" title="' + ['未学', '遗忘', '记住', '掌握'][lv] + '"></span>' +
+        '<span class="dot lv' + lv + '" title="' + ['未学', '不认识', '有印象', '已学会'][lv] + '"></span>' +
         '</div>';
     }
 
@@ -2767,6 +2784,46 @@
         state.flipped = false;
         render();
       }
+      return;
+    }
+
+    /* 顶栏与底栏一级导航：home / lesson / weak / review */
+    var navBtn = t.closest('[data-nav]');
+    if (navBtn) {
+      var nav = navBtn.dataset.nav;
+      if (state.mode === 'study') savePos();
+      state.query = '';
+      $('#searchInput').value = '';
+      if (nav === 'home') {
+        goHome();
+        return;
+      }
+      if (nav === 'lesson') {
+        if (!state.lesson) state.lesson = store.last && DATA[store.last] ? store.last : 1;
+        if (state.mode !== 'study' && state.mode !== 'quiz' && state.mode !== 'list') {
+          state.mode = 'study';
+          state.deckSig = null;
+          state.flipped = false;
+          state.idx = resumeIdx(DATA[state.lesson] || []);
+        }
+        render();
+        return;
+      }
+      if (nav === 'weak' || nav === 'review') {
+        state.mode = 'review';
+        state.reviewScope = (nav === 'review') ? 'pro' : 'due';
+        state.reviewDueOnly = (nav === 'review');
+        state.reviewPhase = 'quiz';
+        state.reviewDeck = null;
+        state.rquiz = null;
+        state.idx = 0; state.flipped = false;
+        render();
+        return;
+      }
+    }
+    if (t.closest('#homePrefsToggle')) {
+      state.homePrefsOpen = !state.homePrefsOpen;
+      render();
       return;
     }
 
