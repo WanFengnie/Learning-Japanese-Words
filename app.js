@@ -411,7 +411,7 @@
     return { total: list.length, learned: learned, mastered: mastered, pro: mastered };
   }
   function globalStats() {
-    var total = 0, learned = 0, mastered = 0, review = 0, dueNow = 0, seen = {}, now = Date.now();
+    var total = 0, learned = 0, mastered = 0, review = 0, dueNow = 0, proDueNow = 0, seen = {}, now = Date.now();
     Object.keys(DATA).forEach(function (k) {
       (DATA[k] || []).forEach(function (w) {
         total++;
@@ -421,12 +421,18 @@
         if (seen[key]) return;   /* 同一词条跨课重复只计一次 */
         seen[key] = 1;
         learned++;
-        if (lv >= LV_MAX) mastered++;
-        else { review++; if (dueOf(w) <= now) dueNow++; }
+        if (lv >= LV_MAX) {
+          mastered++;
+          if (dueOf(w) <= now) proDueNow++;
+        } else {
+          review++;
+          if (dueOf(w) <= now) dueNow++;
+        }
       });
     });
     return {
-      total: total, learned: learned, mastered: mastered, review: review, dueNow: dueNow,
+      total: total, learned: learned, mastered: mastered, review: review,
+      dueNow: dueNow, proDueNow: proDueNow, allDueNow: dueNow + proDueNow,
       pro: mastered, proSample: Math.min(mastered, PRO_SAMPLE)
     };
   }
@@ -466,7 +472,7 @@
       (r > 0 && (!state.reviewedFrom || r >= state.reviewedFrom) && (!state.reviewedTo || r <= state.reviewedTo));
   }
   /* 待巩固池：分数 0~2 的词，到期优先，同词条只计一次 */
-  function duePool() {
+  function duePoolRaw() {
     var out = [], seen = {};
     revLessonKeys().forEach(function (k) {
       (DATA[k] || []).forEach(function (w, i) {
@@ -482,8 +488,14 @@
     out.sort(dueFirst);
     return out;
   }
-  /* 掌握复习池：已掌握词按到期优先排序，取前 PRO_SAMPLE 个 */
-  function proPoolAll() {
+  function duePool() {
+    var raw = duePoolRaw();
+    if (!state.reviewDueOnly) return raw;
+    var now = Date.now();
+    return raw.filter(function (c) { return dueOf(c.w) <= now; });
+  }
+  /* 掌握复习池：已掌握词按到期优先排序 */
+  function proPoolAllRaw() {
     var out = [], seen = {};
     revLessonKeys().forEach(function (k) {
       (DATA[k] || []).forEach(function (w, i) {
@@ -496,12 +508,18 @@
     out.sort(dueFirst);
     return out;
   }
+  function proPoolAll() {
+    var raw = proPoolAllRaw();
+    if (!state.reviewDueOnly) return raw;
+    var now = Date.now();
+    return raw.filter(function (c) { return dueOf(c.w) <= now; });
+  }
   function proPool() {
     return proPoolAll().slice(0, PRO_SAMPLE);
   }
-  /* 复习列表用池：两池取全部，排序由 state.reviewSort 决定 */
+  /* 复习列表用池：两池取全量（不受 reviewDueOnly 遮蔽，由列表自身筛选条控制） */
   function reviewListPool(scope) {
-    var rows = scope === 'pro' ? proPoolAll() : duePool();
+    var rows = scope === 'pro' ? proPoolAllRaw() : duePoolRaw();
     var sort = state.reviewSort || 'err';
     rows.sort(function (a, b) {
       if (sort === 'lesson') {
@@ -752,6 +770,7 @@
     reviewPhase: 'quiz',  /* quiz = 做题检验（默认）；card = 翻卡重看；list = 词条列表 */
     reviewSort: 'err',    /* 列表排序：err 错得多优先 / due 到期最近 / lesson 按课次 */
     reviewFilter: 'all',  /* 列表筛选：all / due 已到期 / err 错 ≥ 2 */
+    reviewDueOnly: false, /* 仅练已到期的词（做题 / 翻卡 / 磨耳朵生效） */
     reviewLesson: 0,      /* 复习课程范围：0 为全部课程，否则为课次；两池共用 */
     reviewTime: 'all',    /* 最近变为已掌握的时间：all / 10 / 30 / 60 分钟 / today / custom */
     reviewFrom: 0,
@@ -774,7 +793,7 @@
     var s = globalStats();
     $('#overview').innerHTML =
       '<div class="ov-item pro"><b>' + s.pro + '</b><span>已掌握</span></div>' +
-      '<div class="ov-item accent"><b>' + s.review + '</b><span>待复习</span></div>' +
+      '<div class="ov-item accent" title="待巩固到期 ' + s.dueNow + ' · 掌握池到期 ' + s.proDueNow + '"><b>' + s.allDueNow + '</b><span>待复习</span></div>' +
       '<div class="ov-item green"><b>' + s.learned + '</b><span>已学过</span></div>' +
       '<div class="ov-item"><b>' + s.total + '</b><span>总词数</span></div>';
 
@@ -954,10 +973,12 @@
   /* 复习统计：选定课次时只统计该课，否则为全局统计 */
   function revStats() {
     if (!state.reviewLesson && !hasReviewTimeFilters()) return globalStats();
-    var due = duePool(), pro = proPoolAll().length, now = Date.now();
+    var due = duePoolRaw(), pro = proPoolAllRaw(), now = Date.now();
+    var dueNow = due.filter(function (c) { return dueOf(c.w) <= now; }).length;
+    var proDueNow = pro.filter(function (c) { return dueOf(c.w) <= now; }).length;
     return {
-      review: due.length, pro: pro, proSample: Math.min(pro, PRO_SAMPLE),
-      dueNow: due.filter(function (c) { return dueOf(c.w) <= now; }).length
+      review: due.length, pro: pro.length, proSample: Math.min(pro.length, PRO_SAMPLE),
+      dueNow: dueNow, proDueNow: proDueNow, allDueNow: dueNow + proDueNow
     };
   }
   /* 课程筛选下拉：按册分组，列出池中有词的课，当前选中课始终保留 */
@@ -1022,6 +1043,7 @@
     var s = revStats();
     var tip;
     if (active === 'pro') tip = '已掌握 ' + s.pro + ' 个 · ' +
+      (s.proDueNow ? '当前到期 ' + s.proDueNow + ' 个 · ' : '暂无到期 · ') +
       (state.reviewPhase === 'quiz' ? '按所选词数出题' : state.reviewPhase === 'list' ? '显示全部词' : '每轮最多抽 ' + PRO_SAMPLE + ' 个') + ' · 到期时间排序';
     else if (s.review) tip = (s.dueNow ? '今日到期 ' + s.dueNow + ' 个 · ' : '暂无到期 · ') + '共 ' + s.review + ' 个，到期时间排序';
     else tip = '遗忘 / 记住 / 测验答错的词';
@@ -1032,13 +1054,17 @@
       '</div>';
   }
 
-  /* 复习练法：做题检验 / 翻卡重看 / 词条列表 / 磨耳朵 */
+  /* 复习练法：做题检验 / 翻卡重看 / 词条列表 / 磨耳朵 + 仅已到期开关 */
   function revModeBar(active) {
+    var s = revStats();
+    var dueCnt = state.reviewScope === 'pro' ? s.proDueNow : s.dueNow;
     return '<div class="rev-mode"><div class="rev-actions">' +
       '<button data-rphase="quiz" class="' + (active === 'quiz' ? 'on' : '') + '">做题检验</button>' +
       '<button data-rphase="card" class="' + (active === 'card' ? 'on' : '') + '">翻卡重看</button>' +
       '<button data-rphase="list" class="' + (active === 'list' ? 'on' : '') + '">词条列表</button>' +
       '<button id="blindRevBtn" title="对当前筛选池进行盲听连播">磨耳朵</button>' +
+      '<button id="dueOnlyBtn" class="rev-due-btn ' + (state.reviewDueOnly ? 'on' : '') + '" title="开启后只练已到期的词，练完即清理">' +
+      (state.reviewDueOnly ? '仅已到期 ✓' : '仅已到期') + (dueCnt ? ' (' + dueCnt + ')' : '') + '</button>' +
       '</div><div class="rev-filters" aria-label="复习筛选">' +
       '<label class="rev-filter rev-time-label">课程' + revLessonSelect() + '</label>' +
       revTimeSelect(false) + revTimeSelect(true) +
@@ -1052,6 +1078,16 @@
 
   function viewReviewEmpty(scope) {
     var s = globalStats();
+    var rawLen = (scope === 'pro' ? proPoolAllRaw() : duePoolRaw()).length;
+    if (state.reviewDueOnly && rawLen > 0) {
+      return '<div class="review-wrap">' + revTabs(scope) + emptyModeBar() +
+        '<div class="empty"><b>当前已到期的词已全部清理</b>' +
+        '<p>本池共 ' + rawLen + ' 个词，其余均未到期，将在各自复习周期到达后再出现。</p>' +
+        '<div class="continue-row" style="justify-content:center;margin-top:20px">' +
+        '<button class="btn primary" id="dueOnlyOffBtn">查看全部（含未到期）</button>' +
+        '<button class="btn" data-rphase="list">去词条列表</button>' +
+        '</div></div></div>';
+    }
     if (state.reviewLesson || hasReviewTimeFilters()) {
       return '<div class="review-wrap">' + revTabs(scope) + emptyModeBar() +
         '<div class="empty"><b>' + (state.reviewLesson ? '第 ' + state.reviewLesson + ' 课' : '') +
@@ -1358,8 +1394,8 @@
     return sortByConfuse(t1, item, type).concat(sortByConfuse(t2, item, type), shuffle(t3));
   }
 
-  function buildReviewQuiz(scope) {
-    var candidates = scope === 'pro' ? proPoolAll() : duePool();
+  function buildReviewQuiz(scope, customCards) {
+    var candidates = customCards ? customCards.slice() : (scope === 'pro' ? proPoolAll() : duePool());
     var pool = candidates; /* 做题按所选词数取词，不使用翻卡的抽样上限 */
     if (!pool.length) return { scope: scope, qs: [], i: 0, score: 0, proCount: 0, avail: [], wrong: [], fixed: false, stat: {}, total: {} };
     /* 先截取候选词，再打乱 */
@@ -1580,9 +1616,22 @@
 
   /* ---------- 复习：词条列表（整池总览） ---------- */
   /* 整池词条列表：行尾显示错误次数、掌握度与到期时间；点击行从该词开始翻卡 */
+  function reviewListFiltered(scope) {
+    var all = reviewListPool(scope);
+    var now = Date.now();
+    var filter = state.reviewFilter || 'all';
+    var shown = all.filter(function (c) {
+      if (filter === 'due') return dueOf(c.w) <= now;
+      if (filter === 'err') return errOf(c.w) >= 2;
+      return true;
+    });
+    return { all: all, shown: shown, filter: filter, now: now };
+  }
+
   function viewReviewList() {
     var scope = state.reviewScope === 'pro' ? 'pro' : 'due';
-    var all = reviewListPool(scope);
+    var res = reviewListFiltered(scope);
+    var all = res.all, shown = res.shown, filter = res.filter, now = res.now;
     var head = revTabs(scope) + revModeBar('list');
 
     if (!all.length) {
@@ -1594,20 +1643,12 @@
           : '标记为「遗忘 / 记住」或答错的词会进入此处，按错误次数和到期时间排列') + '</p></div></div>';
     }
 
-    var now = Date.now();
     var dueNow = 0, errSum = 0, err2 = 0;
     all.forEach(function (c) {
       if (dueOf(c.w) <= now) dueNow++;
       var e = errOf(c.w);
       errSum += e;
       if (e >= 2) err2++;
-    });
-
-    var filter = state.reviewFilter || 'all';
-    var shown = all.filter(function (c) {
-      if (filter === 'due') return dueOf(c.w) <= now;
-      if (filter === 'err') return errOf(c.w) >= 2;
-      return true;
     });
 
     function chip(attr, val, on, label) {
@@ -1627,13 +1668,18 @@
       '<span class="rl-hint">首列为课次 · 点词条直达卡片</span>' +
       '</div>';
 
+    var opsHtml = shown.length ? '<span class="rl-ops">' +
+      '<button class="btn primary" id="listToQuizBtn">' + (filter === 'due' ? '做题清理这 ' : '做题练这 ') + shown.length + ' 词</button>' +
+      '<button class="btn" id="listToCardBtn">翻卡</button>' +
+      '<button class="btn" id="listToBlindBtn">磨耳朵</button></span>' : '';
+
     var sum = '<div class="rl-sum"><b>' + (scope === 'pro' ? '掌握池' : '待巩固池') + ' ' + all.length + ' 词</b>' +
       '<span>' + (scope === 'pro'
         ? '按间隔 ' + INTERVALS.join('/') + ' 天复习 · ' + (dueNow ? dueNow + ' 个已到期' : '暂无到期') +
           (err2 ? ' · ' + err2 + ' 个曾错过 2 次以上' : '')
         : (dueNow ? dueNow + ' 个已到期' + (all.length - dueNow ? ' · ' + (all.length - dueNow) + ' 个未到期' : '') : '全部未到期') +
           ' · 累计答错 ' + errSum + ' 次' + (err2 ? ' · ' + err2 + ' 个词错了 2 次以上' : '')) +
-      '</span></div>';
+      '</span>' + opsHtml + '</div>';
 
     var rows = shown.map(function (c) {
       var w = c.w, lv = lvOf(w), err = errOf(w), ok = okOf(w), due = dueOf(w);
@@ -2980,8 +3026,41 @@
       return;
     }
     if (t.closest('#blindRevBtn')) {
-      var rPool = poolOf(state.reviewScope === 'pro' ? 'pro' : 'due').map(function (c) { return c.w; });
-      startBlind(rPool, (state.reviewScope === 'pro' ? '掌握复习' : '待巩固') + ' · 磨耳朵');
+      var rPool = (state.reviewScope === 'pro' ? proPoolAll() : duePool()).map(function (c) { return c.w; });
+      startBlind(rPool, (state.reviewScope === 'pro' ? '掌握复习' : '待巩固') + (state.reviewDueOnly ? '（已到期）' : '') + ' · 磨耳朵');
+      return;
+    }
+    if (t.closest('#dueOnlyBtn')) {
+      state.reviewDueOnly = !state.reviewDueOnly;
+      resetReviewSession();
+      return;
+    }
+    if (t.closest('#dueOnlyOffBtn')) {
+      state.reviewDueOnly = false;
+      resetReviewSession();
+      return;
+    }
+    if (t.closest('#listToQuizBtn') || t.closest('#listToCardBtn') || t.closest('#listToBlindBtn')) {
+      var lScope = state.reviewScope === 'pro' ? 'pro' : 'due';
+      var lr = reviewListFiltered(lScope);
+      if (!lr.shown.length) return;
+      if (t.closest('#listToBlindBtn')) {
+        startBlind(lr.shown.map(function (c) { return c.w; }), (lScope === 'pro' ? '掌握池' : '待巩固') + ' · 磨耳朵');
+        return;
+      }
+      if (lr.filter === 'due') state.reviewDueOnly = true;
+      if (t.closest('#listToQuizBtn')) {
+        state.reviewPhase = 'quiz';
+        state.rquiz = lr.filter === 'due' ? buildReviewQuiz(lScope) : buildReviewQuiz(lScope, lr.shown);
+      } else {
+        state.reviewPhase = 'card';
+        state.reviewDeck = lr.shown.slice();
+        state.reviewDeckScope = lScope;
+        state.reviewRetries = {};
+        state.idx = 0;
+        state.flipped = false;
+      }
+      render();
       return;
     }
     if (t.closest('#blindPrev')) { blindJump(-1); return; }
