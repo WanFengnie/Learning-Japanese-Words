@@ -2990,20 +2990,15 @@
       '<div class="kbd-hint"><kbd>Enter</kbd> 提交/下一题 · <kbd>S</kbd>/<kbd>R</kbd> 重听' + (state.numMode === 'choice' ? ' · <kbd>1</kbd>-<kbd>4</kbd> 选择' : '') + '</div></div>';
   }
 
-  /* 用户当前已学到的最大课次：需该课已学词数达到一定比例，避免被高课次中的跨课重复词误判 */
+  /* 用户当前已学到的最大课次：按整课完全掌握判定（若尚未有完全掌握的课则取当前课或 1） */
   function userProgressLesson() {
-    var maxL = 1;
+    var maxL = 0;
     Object.keys(DATA).forEach(function (k) {
       var n = +k;
-      if (n <= maxL) return;
-      var list = DATA[k] || [];
-      if (!list.length) return;
-      var need = Math.min(5, Math.ceil(list.length * 0.25)), hit = 0;
-      for (var i = 0; i < list.length; i++) {
-        if (lvOf(list[i]) > 0 && ++hit >= need) { maxL = n; break; }
-      }
+      var st = lessonStats(n);
+      if (st.total > 0 && st.mastered >= st.total && n > maxL) maxL = n;
     });
-    return maxL;
+    return maxL || store.last || 1;
   }
   /* 弱项优先抽样：错得多、未掌握的排在前面，同时保留随机性 */
   function pickByWeakFirst(cards, cap) {
