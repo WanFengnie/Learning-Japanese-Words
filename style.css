@@ -936,3 +936,27 @@ button{font-family:inherit}
   .kana.len-16{font-size:21px;line-height:1.45}
   .kanji.len-10{font-size:20px}
 }
+
+/* ---------- 盲听连播 / 磨耳朵浮条 ---------- */
+.blind-bar{
+  max-width:720px;margin:0 auto 18px;padding:14px 18px;
+  border-radius:var(--r-md);border:1px solid var(--ctl-edge);
+  background:var(--glass-strong);box-shadow:var(--shadow-soft);
+  -webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);
+}
+.blind-top{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;font-size:12px;color:var(--muted)}
+.blind-title{font-weight:600;color:var(--ink)}
+.blind-body{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:46px;padding:8px 0}
+.blind-word{display:flex;flex-direction:column;gap:4px;min-width:0}
+.blind-kana{font-size:22px;font-weight:600;color:var(--ink);letter-spacing:.03em}
+.blind-kanji{font-size:14px;color:var(--ink-2);margin-left:8px;font-weight:400}
+.blind-mean{font-size:13.5px;color:var(--muted)}
+.blind-mask{font-size:14px;color:var(--muted);letter-spacing:.04em}
+.blind-phase{font-size:11.5px;padding:3px 9px;border-radius:999px;background:var(--accent-soft);color:var(--ink-2);white-space:nowrap}
+.blind-phase.reveal{background:var(--green-soft);color:var(--green)}
+.blind-ctls{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px;padding-top:10px;border-top:1px solid var(--rule-2)}
+.blind-ctls .btn,.blind-ctls .chip{height:28px;padding:0 10px;font-size:11.5px}
+.blind-close{margin-left:auto}
+@media (max-width:600px){
+  .blind-body{flex-direction:column;align-items:flex-start;gap:8px}
+}
