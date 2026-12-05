@@ -771,6 +771,8 @@
     reviewSort: 'err',    /* 列表排序：err 错得多优先 / due 到期最近 / lesson 按课次 */
     reviewFilter: 'all',  /* 列表筛选：all / due 已到期 / err 错 ≥ 2 */
     reviewDueOnly: false, /* 仅练已到期的词（做题 / 翻卡 / 磨耳朵生效） */
+    revFiltersOpen: false,/* 复习页课程/时间筛选面板是否展开 */
+    quizOptsOpen: false,  /* 测验/复习做题题型与词数设置面板是否展开 */
     reviewLesson: 0,      /* 复习课程范围：0 为全部课程，否则为课次；两池共用 */
     reviewTime: 'all',    /* 最近变为已掌握的时间：all / 10 / 30 / 60 分钟 / today / custom */
     reviewFrom: 0,
@@ -1038,37 +1040,37 @@
     render();
   }
 
-  /* 复习区顶部入口：待巩固 / 掌握复习 */
+  /* 复习区顶部第 1 排：待巩固 / 掌握复习 + 仅已到期开关 */
   function revTabs(active) {
     var s = revStats();
-    var tip;
-    if (active === 'pro') tip = '已掌握 ' + s.pro + ' 个 · ' +
-      (s.proDueNow ? '当前到期 ' + s.proDueNow + ' 个 · ' : '暂无到期 · ') +
-      (state.reviewPhase === 'quiz' ? '按所选词数出题' : state.reviewPhase === 'list' ? '显示全部词' : '每轮最多抽 ' + PRO_SAMPLE + ' 个') + ' · 到期时间排序';
-    else if (s.review) tip = (s.dueNow ? '今日到期 ' + s.dueNow + ' 个 · ' : '暂无到期 · ') + '共 ' + s.review + ' 个，到期时间排序';
-    else tip = '遗忘 / 记住 / 测验答错的词';
+    var dueCnt = active === 'pro' ? s.proDueNow : s.dueNow;
+    var tip = dueCnt ? '到期 ' + dueCnt : '暂无到期';
     return '<div class="rev-tabs">' +
       '<button data-scope="due" class="' + (active === 'due' ? 'on' : '') + '">待巩固 <b>' + s.review + '</b></button>' +
       '<button data-scope="pro" class="' + (active === 'pro' ? 'on' : '') + '">掌握复习 <b>' + (state.reviewPhase === 'card' ? s.proSample : s.pro) + '</b></button>' +
       '<span class="rev-tip">' + tip + '</span>' +
+      '<button id="dueOnlyBtn" class="rev-due-btn ' + (state.reviewDueOnly ? 'on' : '') + '" title="开启后只练已到期的词，练完即清理">' +
+      (state.reviewDueOnly ? '仅已到期 ✓' : '仅已到期') + (dueCnt ? ' (' + dueCnt + ')' : '') + '</button>' +
       '</div>';
   }
 
-  /* 复习练法：做题检验 / 翻卡重看 / 词条列表 / 磨耳朵 + 仅已到期开关 */
+  /* 复习区第 2 排：练法切换 + 折叠筛选开关 */
   function revModeBar(active) {
-    var s = revStats();
-    var dueCnt = state.reviewScope === 'pro' ? s.proDueNow : s.dueNow;
+    var hasF = !!(state.reviewLesson || hasReviewTimeFilters());
+    var open = state.revFiltersOpen || state.reviewTime === 'custom' || state.reviewedTime === 'custom';
+    var filters = open
+      ? '<div class="rev-filters" aria-label="复习筛选">' +
+        '<label class="rev-filter rev-time-label">课程' + revLessonSelect() + '</label>' +
+        revTimeSelect(false) + revTimeSelect(true) + '</div>'
+      : '';
     return '<div class="rev-mode"><div class="rev-actions">' +
-      '<button data-rphase="quiz" class="' + (active === 'quiz' ? 'on' : '') + '">做题检验</button>' +
-      '<button data-rphase="card" class="' + (active === 'card' ? 'on' : '') + '">翻卡重看</button>' +
-      '<button data-rphase="list" class="' + (active === 'list' ? 'on' : '') + '">词条列表</button>' +
+      '<button data-rphase="quiz" class="' + (active === 'quiz' ? 'on' : '') + '">做题</button>' +
+      '<button data-rphase="card" class="' + (active === 'card' ? 'on' : '') + '">翻卡</button>' +
+      '<button data-rphase="list" class="' + (active === 'list' ? 'on' : '') + '">列表</button>' +
       '<button id="blindRevBtn" title="对当前筛选池进行盲听连播">磨耳朵</button>' +
-      '<button id="dueOnlyBtn" class="rev-due-btn ' + (state.reviewDueOnly ? 'on' : '') + '" title="开启后只练已到期的词，练完即清理">' +
-      (state.reviewDueOnly ? '仅已到期 ✓' : '仅已到期') + (dueCnt ? ' (' + dueCnt + ')' : '') + '</button>' +
-      '</div><div class="rev-filters" aria-label="复习筛选">' +
-      '<label class="rev-filter rev-time-label">课程' + revLessonSelect() + '</label>' +
-      revTimeSelect(false) + revTimeSelect(true) +
-      '</div></div>';
+      '<button id="revFilterToggle" class="rev-filter-btn ' + (hasF ? 'on' : '') + '">' +
+      (hasF ? '筛选中' : '筛选') + (open ? ' ▴' : ' ▾') + '</button>' +
+      '</div>' + filters + '</div>';
   }
 
   /* 空态下仍可切换练法 */
@@ -1519,15 +1521,11 @@
     if (!q.qs.length) return viewReviewEmpty(scope);
 
     var roundWords = Object.keys(q.total).length;
-    var head = revTabs(scope) + revModeBar('quiz') +
-      '<div class="rev-quiz-summary"><span>' + (q.fixed ? '错题重练' : '符合筛选 ' + q.matchedCount + ' 词') +
-      ' · 本轮 ' + roundWords + ' 词，共 ' + q.qs.length + ' 题</span>' +
-      '<small>每词按勾选题型出题</small></div>';
+    var head = revTabs(scope) + revModeBar('quiz');
     var onMap = quizOn();
     var effId = q.avail.filter(function (id) { return onMap[id]; }).length ? null : q.avail[0];
-    var chips = '<div class="qt-bar"><em>题型</em><div class="qtypes" id="qtypes">' +
-      qtypeChipsByAvail(q.avail, effId) + '</div>' +
-      '<span class="qt-qn"><em>词数</em>' + qnSeg() + '</span></div>' + optStyleBar(q.avail);
+    var sumTxt = (q.fixed ? '错题重练' : '符合 ' + q.matchedCount + ' 词') + ' · 本轮 ' + roundWords + ' 词 / ' + q.qs.length + ' 题';
+    var chips = quizSettingsFold(q.avail, null, effId, '', sumTxt);
 
     if (q.i >= q.qs.length) {
       var rate = Math.round((q.score / q.qs.length) * 100);
@@ -1664,9 +1662,7 @@
       chip('data-rfilter', 'all', filter === 'all', '全部 ' + all.length) +
       chip('data-rfilter', 'due', filter === 'due', '已到期 ' + dueNow) +
       chip('data-rfilter', 'err', filter === 'err', '错 ≥ 2 · ' + err2) +
-      '</span>' +
-      '<span class="rl-hint">首列为课次 · 点词条直达卡片</span>' +
-      '</div>';
+      '</span></div>';
 
     var opsHtml = shown.length ? '<span class="rl-ops">' +
       '<button class="btn primary" id="listToQuizBtn">' + (filter === 'due' ? '做题清理这 ' : '做题练这 ') + shown.length + ' 词</button>' +
@@ -1674,12 +1670,8 @@
       '<button class="btn" id="listToBlindBtn">磨耳朵</button></span>' : '';
 
     var sum = '<div class="rl-sum"><b>' + (scope === 'pro' ? '掌握池' : '待巩固池') + ' ' + all.length + ' 词</b>' +
-      '<span>' + (scope === 'pro'
-        ? '按间隔 ' + INTERVALS.join('/') + ' 天复习 · ' + (dueNow ? dueNow + ' 个已到期' : '暂无到期') +
-          (err2 ? ' · ' + err2 + ' 个曾错过 2 次以上' : '')
-        : (dueNow ? dueNow + ' 个已到期' + (all.length - dueNow ? ' · ' + (all.length - dueNow) + ' 个未到期' : '') : '全部未到期') +
-          ' · 累计答错 ' + errSum + ' 次' + (err2 ? ' · ' + err2 + ' 个词错了 2 次以上' : '')) +
-      '</span>' + opsHtml + '</div>';
+      '<span>' + (dueNow ? dueNow + ' 已到期' : '暂无到期') + (err2 ? ' · ' + err2 + ' 错 ≥ 2' : '') + '</span>' +
+      opsHtml + '</div>';
 
     var rows = shown.map(function (c) {
       var w = c.w, lv = lvOf(w), err = errOf(w), ok = okOf(w), due = dueOf(w);
@@ -1837,6 +1829,26 @@
     if (has('inkana')) chips += kanaBankChip();
     return chips ? '<div class="qt-bar qt-opt"><em>选项</em>' + chips + '</div>' : '';
   }
+  /* 测验/复习做题共用设置折叠条：平时只显示精简摘要，点击展开题型/词数/选项样式 */
+  function quizSettingsFold(availIds, lesson, effId, prefixHtml, summaryPrefix) {
+    var onMap = quizOn();
+    var cnt = (availIds || []).filter(function (id) { return onMap[id]; }).length || 1;
+    var qn = quizQnCap();
+    var qnLbl = qn ? qn + ' 词' : '全部词';
+    var open = !!state.quizOptsOpen;
+    var body = '';
+    if (open) {
+      var typeHtml = lesson ? qtypeChips(lesson, effId) : qtypeChipsByAvail(availIds, effId);
+      body = (prefixHtml || '') + '<div class="qt-bar"><em>题型</em><div class="qtypes" id="qtypes">' +
+        typeHtml + '</div><span class="qt-qn"><em>词数</em>' + qnSeg() + '</span></div>' + optStyleBar(availIds);
+    }
+    return '<div class="qcfg-wrap">' +
+      '<div class="qcfg-bar">' +
+      (summaryPrefix ? '<span class="qcfg-sum">' + summaryPrefix + '</span>' : '') +
+      '<button class="chip ' + (open ? 'on' : '') + '" id="quizOptsToggle">' +
+      cnt + ' 题型 · ' + qnLbl + (open ? ' ▴' : ' ▾') + '</button></div>' +
+      body + '</div>';
+  }
   /* 首页用的题型开关卡片 */
   function qtypeCards() {
     var on = quizOn();
@@ -1961,11 +1973,9 @@
     var q = state.quiz;
 
     var onMap = quizOn(), usableNow = availTypes(state.lesson, sel);
+    var usableIds = usableNow.map(function (t) { return t.id; });
     var effId = usableNow.filter(function (t) { return onMap[t.id]; }).length ? null : (usableNow[0] || {}).id;
-    var chips = segBar + '<div class="qt-bar"><em>题型</em><div class="qtypes" id="qtypes">' +
-      qtypeChips(state.lesson, effId) + '</div>' +
-      '<span class="qt-qn"><em>词数</em>' + qnSeg() + '</span></div>' +
-      optStyleBar(usableNow.map(function (t) { return t.id; }));
+    var chips = quizSettingsFold(usableIds, state.lesson, effId, segBar, '');
 
     if (q.i >= q.qs.length) {
       var rate = Math.round((q.score / q.qs.length) * 100);
@@ -2372,7 +2382,6 @@
       '<div class="study-head list-head"><div class="prog"><div class="prog-top"><b>第 ' + state.lesson + ' 课 · ' + esc(META[state.lesson] || '') + '</b></div></div>' +
       '<div class="toggles"><span class="head-cnt">' + shown + ' 词' +
       (stl.pro ? ' · 掌握 ' + stl.pro : '') + (sel ? ' · 全课 ' + list.length : '') + '</span>' +
-      '<button class="btn" id="speakAll" style="height:28px;padding:0 10px;font-size:11.5px">朗读全部</button>' +
       '<button class="btn" id="blindListBtn" style="height:28px;padding:0 10px;font-size:11.5px">磨耳朵</button></div></div>' +
       '<div class="word-list">' + rows + '</div></div>';
   }
@@ -3015,9 +3024,14 @@
       if (ww) speak(ww[0]);
       return;
     }
-    if (t.closest('#speakAll')) {
-      /* 朗读当前页面显示的范围 */
-      speakList(segWords(state.lesson, segSel(state.lesson)));
+    if (t.closest('#revFilterToggle')) {
+      state.revFiltersOpen = !state.revFiltersOpen;
+      render();
+      return;
+    }
+    if (t.closest('#quizOptsToggle')) {
+      state.quizOptsOpen = !state.quizOptsOpen;
+      render();
       return;
     }
     if (t.closest('#blindListBtn')) {

@@ -630,6 +630,8 @@ button{font-family:inherit}
 .rev-tabs button[data-scope="pro"].on{background:var(--ink);border-color:var(--ink);color:#fff}
 .rev-tabs button[data-scope="pro"].on b{color:#fff;opacity:.75}
 .rev-tip{font-size:12px;color:var(--muted);margin-left:4px}
+.rev-tabs .rev-due-btn{margin-left:auto}
+.rev-tabs .rev-due-btn.on{background:var(--ink);border-color:var(--ink);color:#fff}
 
 /* 复习的两种练法：做题检验 / 翻卡重看 */
 .rev-mode{margin:-8px 0 18px}
@@ -647,8 +649,12 @@ button{font-family:inherit}
 .rev-mode button:hover{color:var(--ink);background:var(--glass-bg)}
 .rev-mode button.on{background:#fff;border-style:solid;border-color:var(--ctl-edge-hi);color:var(--ink);font-weight:500}
 .rev-mode button[data-rphase="quiz"].on{background:#fff;border-color:var(--ctl-edge-hi);color:var(--ink)}
-.rev-mode button.rev-due-btn{margin-left:auto;border-style:solid}
-.rev-mode button.rev-due-btn.on{background:var(--ink);border-color:var(--ink);color:#fff}
+.rev-mode button.rev-filter-btn{margin-left:auto}
+.rev-mode button.rev-filter-btn.on{background:var(--accent-soft);border-style:solid;border-color:var(--ctl-edge-hi);color:var(--ink)}
+.qcfg-wrap{margin:0 0 14px}
+.qcfg-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+.qcfg-sum{font-size:12px;color:var(--muted)}
+.qcfg-bar .chip{margin-left:auto}
 .rev-mode-tip{font-size:12px;color:var(--muted);margin-left:4px}
 .rev-lesson{
   height:30px;max-width:100%;padding:0 10px;border-radius:var(--pill);border:1px solid var(--ctl-edge);
