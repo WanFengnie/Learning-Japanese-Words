@@ -3704,7 +3704,7 @@
       return;
     }
 
-    if (t.closest('#theCard') && !t.closest('#speakFab')) {
+    if (t.closest('#theCard') && !t.closest('#speakFab') && !t.closest('[data-kj]') && !t.closest('[data-homok]')) {
       state.flipped = !state.flipped;
       var card = $('#theCard');
       if (card) card.classList.toggle('flipped', state.flipped);
