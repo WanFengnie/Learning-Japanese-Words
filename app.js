@@ -3753,6 +3753,7 @@
     }
 
     if (t.closest('#theCard') && !t.closest('#speakFab') && !t.closest('[data-kj]') && !t.closest('[data-homok]')) {
+      if (suppressClick) return;
       state.flipped = !state.flipped;
       var card = $('#theCard');
       if (card) card.classList.toggle('flipped', state.flipped);
@@ -4310,31 +4311,58 @@
     }
   });
 
-  /* ---------- 触屏手势：左右滑切换、上滑掌握、下滑忘记 ---------- */
+  /* ---------- 触屏手势：左滑忘记、右滑掌握（跟手位移与视觉提示） ---------- */
   var touch0 = null, suppressClick = false;
+  function resetCardDrag(card) {
+    if (!card) return;
+    card.classList.remove('is-dragging');
+    card.style.transform = '';
+    var sc = card.closest('.card-scene');
+    if (sc) sc.removeAttribute('data-swipe');
+  }
   document.addEventListener('touchstart', function (e) {
     var card = (e.target && e.target.closest) ? e.target.closest('#theCard') : null;
-    if (!card) { touch0 = null; return; }
+    if (!card || animating) { touch0 = null; return; }
     var t = e.touches[0];
-    touch0 = { x: t.clientX, y: t.clientY };
+    touch0 = { x: t.clientX, y: t.clientY, card: card, lock: '' };
+  }, { passive: true });
+  document.addEventListener('touchmove', function (e) {
+    if (!touch0 || !touch0.card) return;
+    var t = e.touches[0];
+    var dx = t.clientX - touch0.x, dy = t.clientY - touch0.y;
+    if (!touch0.lock) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      touch0.lock = (Math.abs(dx) > Math.abs(dy) * 1.15) ? 'h' : 'v';
+    }
+    if (touch0.lock !== 'h') return;
+    var card = touch0.card;
+    card.classList.add('is-dragging');
+    var deg = Math.max(-10, Math.min(10, dx / 22));
+    card.style.transform = 'translate3d(' + dx + 'px,0,0) rotate(' + deg + 'deg)' + (state.flipped ? ' rotateY(180deg)' : '');
+    var sc = card.closest('.card-scene');
+    if (sc) {
+      if (dx <= -72) sc.setAttribute('data-swipe', 'left');
+      else if (dx >= 72) sc.setAttribute('data-swipe', 'right');
+      else sc.removeAttribute('data-swipe');
+    }
   }, { passive: true });
   document.addEventListener('touchend', function (e) {
     if (!touch0) return;
-    var t = e.changedTouches[0];
-    var dx = t.clientX - touch0.x, dy = t.clientY - touch0.y;
+    var info = touch0;
     touch0 = null;
-    /* 位移不足视为点击，由 click 处理翻面 */
-    if (Math.max(Math.abs(dx), Math.abs(dy)) < 56) return;
+    var t = e.changedTouches[0];
+    var dx = t.clientX - info.x;
+    resetCardDrag(info.card);
+    if (info.lock !== 'h' || Math.abs(dx) < 72) return;
     suppressClick = true;
-    setTimeout(function () { suppressClick = false; }, 400);
-    if (Math.abs(dx) > Math.abs(dy)) {
-      if (dx < 0) move(1); else move(-1);
-      return;
-    }
+    setTimeout(function () { suppressClick = false; }, 380);
     if (state.mode === 'study' || (state.mode === 'review' && state.reviewPhase === 'card') ||
         (state.mode === 'special' && ((state.specialTab === 'scene' && state.scenePhase === 'card') || (state.specialTab === 'kata' && state.kataPhase === 'card') || (state.specialTab === 'confuse' && state.confusePhase === 'card')))) {
-      judge(dy < 0 ? LV_MAX : 1);
+      judge(dx > 0 ? LV_MAX : 1);
     }
+  }, { passive: true });
+  document.addEventListener('touchcancel', function () {
+    if (touch0) { resetCardDrag(touch0.card); touch0 = null; }
   }, { passive: true });
 
   /* 导入：读取所选文件文本后校验并覆盖 */
@@ -4526,4 +4554,11 @@
     state.mode = 'study';
   }
   render();
+
+  /* PWA 离线缓存注册（仅在 http/https 下启用） */
+  if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register('./sw.js').catch(function () {});
+    });
+  }
 })();

@@ -987,6 +987,19 @@ button{font-family:inherit}
 .prefs-body{display:flex;flex-direction:column;gap:18px;margin-top:16px;padding-top:14px;border-top:1px solid var(--rule-2)}
 .prefs-sec>b{display:block;font-size:13px;font-weight:600;color:var(--ink);margin-bottom:8px}
 
+.card.is-dragging{transition:none}
+.card-scene[data-swipe]::after{
+  position:absolute;top:18px;z-index:20;padding:5px 14px;border-radius:var(--pill);
+  font-size:12.5px;font-weight:600;letter-spacing:.04em;pointer-events:none;
+  box-shadow:var(--shadow-soft);
+}
+.card-scene[data-swipe="left"]::after{
+  content:"← 忘记";left:24px;color:var(--red);background:rgba(255,255,255,.94);border:1px solid rgba(172,68,54,.35);
+}
+.card-scene[data-swipe="right"]::after{
+  content:"掌握 →";right:24px;color:var(--green);background:rgba(255,255,255,.94);border:1px solid rgba(46,114,86,.35);
+}
+
 /* ---------- JLPT 映射、活用变形、汉字词族与同音反查弹窗 ---------- */
 .jlpt-list{display:flex;flex-direction:column;gap:8px;margin-top:10px}
 .jlpt-row{
