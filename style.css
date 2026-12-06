@@ -1071,6 +1071,10 @@ button{font-family:inherit}
 .sp-scard b{font-size:13.5px;font-weight:600}
 .sp-scard span{font-size:11.5px;opacity:.75}
 .wl-tip{font-size:11.5px;color:var(--muted);margin-top:2px;opacity:.85}
+.part-sent{font-family:var(--jp);font-size:24px;line-height:1.6;color:var(--ink);font-weight:400;margin-bottom:6px}
+.part-blank{display:inline-block;min-width:44px;border-bottom:2px solid var(--ink);margin:0 4px;font-style:normal}
+.part-ans{display:inline-block;padding:0 10px;margin:0 4px;border-radius:6px;background:var(--green-soft);color:var(--green);font-style:normal;font-weight:600}
+.part-exp{margin-top:12px;padding:10px 14px;border-radius:var(--r-sm);background:var(--ctl-bg);border:1px solid var(--rule-2);font-size:12.5px;color:var(--ink-2);text-align:left;line-height:1.55}
 @media(max-width:600px){
   .sp-scenes{grid-template-columns:repeat(2,minmax(0,1fr))}
 }

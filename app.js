@@ -880,7 +880,11 @@
     advScope: 'progress', /* 副词/拟声词范围：progress / all */
     confusePhase: 'list',
     confuseDeck: null,
-    confuseQuiz: null
+    confuseQuiz: null,
+    partCat: 'all',       /* 助词填空分类：all / wa_ga / ni_de / wo_ni / other */
+    partScope: 'progress',/* 助词填空范围：progress / all */
+    partQuiz: null,
+    partWeak: {}
   };
 
   /* ---------- 侧栏 ---------- */
@@ -3135,6 +3139,7 @@
       opts = shuffle(opts);
       return {
         item: x.w, kind: x.conj.kind, targetLabel: f.label,
+        rule: x.conj.kind + ' · ' + f.label + '：' + x.w[0] + ' → ' + f.val,
         opts: opts, answer: opts.indexOf(f.val), picked: null, correct: false
       };
     });
@@ -3170,7 +3175,69 @@
       '<div class="opts">' + opts + '</div>' +
       '<div class="quiz-foot"><div class="feedback ' + (revealed ? (cur.correct ? 'ok' : 'no') : '') + '">' + fb + '</div>' +
       (revealed ? '<button class="btn dark" id="conjNextBtn">下一题</button>' : '') +
-      '</div></div><div class="kbd-hint"><kbd>1</kbd>-<kbd>4</kbd> 选择 · <kbd>Enter</kbd> 下一题 · <kbd>S</kbd>/<kbd>R</kbd> 发音</div></div></div>';
+      '</div>' + (revealed && cur.rule ? '<div class="part-exp">' + esc(cur.rule) + '</div>' : '') +
+      '</div><div class="kbd-hint"><kbd>1</kbd>-<kbd>4</kbd> 选择 · <kbd>Enter</kbd> 下一题 · <kbd>S</kbd>/<kbd>R</kbd> 发音</div></div></div>';
+  }
+
+  /* 高频助词填空（は/が/に/で/を 等） */
+  function buildPartQuiz() {
+    var list = (typeof PARTICLE_QUIZ !== 'undefined') ? PARTICLE_QUIZ : [];
+    var prog = userProgressLesson();
+    var maxLv = prog <= 24 ? 1 : (prog <= 48 ? 2 : 3);
+    var pool = list.filter(function (x) {
+      if (state.partScope === 'progress' && x.lv > maxLv) return false;
+      if (state.partCat !== 'all' && x.cat !== state.partCat) return false;
+      return true;
+    });
+    if (!pool.length) return { qs: [], i: 0, score: 0 };
+    var wk = state.partWeak || {};
+    var sorted = shuffle(pool.slice()).sort(function (a, b) { return (wk[b.q] || 0) - (wk[a.q] || 0); });
+    var picked = sorted.slice(0, Math.min(15, sorted.length));
+    var qs = picked.map(function (x) {
+      var opts = shuffle(x.opts.slice());
+      return {
+        q: x.q, ans: x.ans, zh: x.zh, exp: x.exp, lv: x.lv,
+        full: x.q.replace('（　）', x.ans),
+        opts: opts, answer: opts.indexOf(x.ans), picked: null, correct: false
+      };
+    });
+    return { qs: qs, i: 0, score: 0 };
+  }
+  function viewSpecialPart() {
+    if (!state.partQuiz) state.partQuiz = buildPartQuiz();
+    var q = state.partQuiz, prog = userProgressLesson();
+    var cats = [['all', '全部助词'], ['wa_ga', 'は / が'], ['ni_de', 'に / で'], ['wo_ni', 'を / に'], ['other', '其他(と/から/より)']];
+    var bar = '<div class="sp-bar"><div class="sp-chips">' + cats.map(function (c) {
+      return '<button class="chip ' + (state.partCat === c[0] ? 'on' : '') + '" data-partcat="' + c[0] + '">' + c[1] + '</button>';
+    }).join('') + '</div><div class="sp-chips">' +
+      '<button class="chip ' + (state.partScope === 'progress' ? 'on' : '') + '" data-partscope="' + (state.partScope === 'progress' ? 'all' : 'progress') + '">' +
+      (state.partScope === 'progress' ? '进度 1–' + prog + '课' : '全部难度') + '</button></div></div>';
+    if (!q.qs.length) return '<div class="sp-wrap">' + bar + '<div class="empty"><b>当前筛选下暂无助词题目</b></div></div>';
+    if (q.i >= q.qs.length) {
+      return '<div class="sp-wrap">' + bar + '<div class="q-card result"><div class="score">' + q.score + '<small> / ' + q.qs.length + '</small></div>' +
+        '<p>助词填空练习完成</p><div class="continue-row" style="justify-content:center;margin-top:22px">' +
+        '<button class="btn primary" id="partAgainBtn">再来一轮</button></div></div></div>';
+    }
+    var cur = q.qs[q.i], revealed = (cur.picked !== null && cur.picked !== undefined);
+    var blank = revealed ? '<em class="part-ans">' + esc(cur.ans) + '</em>' : '<em class="part-blank">　</em>';
+    var sentHtml = esc(cur.q).replace('（　）', blank);
+    var opts = cur.opts.map(function (o, i) {
+      var cls = 'opt';
+      if (revealed) { if (i === cur.answer) cls += ' right'; else if (i === cur.picked) cls += ' wrong'; cls += ' done'; }
+      return '<button class="' + cls + '" data-partopt="' + i + '"><span class="idx">' + 'ABCD'[i] + '</span><span class="jp">' + esc(o) + '</span></button>';
+    }).join('');
+    var fb = revealed ? (cur.correct ? '正确' : '正确答案：' + esc(cur.ans)) : '';
+    return '<div class="sp-wrap">' + bar +
+      '<div class="quiz"><div class="quiz-head"><span>助词填空 · 第 ' + (q.i + 1) + ' / ' + q.qs.length + ' 题</span>' +
+      '<span class="q-badge">N' + (6 - cur.lv) + '</span></div>' +
+      '<div class="q-card">' +
+      '<div class="part-sent">' + sentHtml + '</div>' +
+      '<div class="q-tip">' + esc(cur.zh) + (revealed ? ' <button class="chip" id="partPlayBtn" style="margin-left:6px">♪ 朗读整句</button>' : '') + '</div>' +
+      '<div class="opts">' + opts + '</div>' +
+      '<div class="quiz-foot"><div class="feedback ' + (revealed ? (cur.correct ? 'ok' : 'no') : '') + '">' + fb + '</div>' +
+      (revealed ? '<button class="btn dark" id="partNextBtn">下一题</button>' : '') +
+      '</div>' + (revealed ? '<div class="part-exp">' + esc(cur.exp) + '</div>' : '') +
+      '</div><div class="kbd-hint"><kbd>1</kbd>-<kbd>4</kbd> 选择 · <kbd>Enter</kbd> 下一题 · <kbd>S</kbd>/<kbd>R</kbd> 朗读</div></div></div>';
   }
 
   function viewSpecialPool(kind) {
@@ -3302,11 +3369,13 @@
   function viewSpecial() {
     var sub = '<div class="sub-nav">' +
       '<button data-sptab="num" class="' + (state.specialTab === 'num' ? 'on' : '') + '">数字听写</button>' +
+      '<button data-sptab="part" class="' + (state.specialTab === 'part' ? 'on' : '') + '">助词填空</button>' +
       '<button data-sptab="scene" class="' + (state.specialTab === 'scene' ? 'on' : '') + '">生活场景</button>' +
       '<button data-sptab="kata" class="' + (state.specialTab === 'kata' ? 'on' : '') + '">外来语</button>' +
       '<button data-sptab="conj" class="' + (state.specialTab === 'conj' ? 'on' : '') + '">活用变形</button>' +
       '<button data-sptab="confuse" class="' + (state.specialTab === 'confuse' ? 'on' : '') + '">易混辨析</button>' +
       '</div>';
+    if (state.specialTab === 'part') return sub + viewSpecialPart();
     if (state.specialTab === 'scene') return sub + viewSpecialPool('scene');
     if (state.specialTab === 'kata') return sub + viewSpecialPool('kata');
     if (state.specialTab === 'conj') return sub + viewSpecialConj();
@@ -4214,6 +4283,29 @@
     }
     if (t.closest('#conjNextBtn')) { if (state.conjQuiz) { state.conjQuiz.i++; render(); } return; }
     if (t.closest('#conjAgainBtn')) { state.conjQuiz = buildConjQuiz(state.conjScope); render(); return; }
+    var pcBtn = t.closest('[data-partcat]');
+    if (pcBtn) { state.partCat = pcBtn.dataset.partcat; state.partQuiz = buildPartQuiz(); render(); return; }
+    var psBtn = t.closest('[data-partscope]');
+    if (psBtn) { state.partScope = psBtn.dataset.partscope; state.partQuiz = buildPartQuiz(); render(); return; }
+    var partOpt = t.closest('[data-partopt]');
+    if (partOpt && state.partQuiz) {
+      var pq = state.partQuiz, pc = pq.qs[pq.i];
+      if (!pc || pc.picked !== null) return;
+      var pp = +partOpt.dataset.partopt;
+      pc.picked = pp; pc.correct = (pp === pc.answer);
+      if (!state.partWeak) state.partWeak = {};
+      if (pc.correct) { pq.score++; if ((state.partWeak[pc.q] || 0) > 0) state.partWeak[pc.q]--; }
+      else { state.partWeak[pc.q] = (state.partWeak[pc.q] || 0) + 2; }
+      render();
+      speak(pc.full);
+      return;
+    }
+    if (t.closest('#partPlayBtn')) {
+      if (state.partQuiz && state.partQuiz.qs[state.partQuiz.i]) speak(state.partQuiz.qs[state.partQuiz.i].full);
+      return;
+    }
+    if (t.closest('#partNextBtn')) { if (state.partQuiz) { state.partQuiz.i++; render(); } return; }
+    if (t.closest('#partAgainBtn')) { state.partQuiz = buildPartQuiz(); render(); return; }
     var spP = t.closest('[data-spphase]');
     if (spP) {
       var ph = spP.dataset.spphase;
@@ -4443,7 +4535,14 @@
     if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT')) return;
     /* 专项训练快捷键 */
     if (state.mode === 'special') {
-      if (state.specialTab === 'conj') {
+      if (state.specialTab === 'part') {
+        if (e.key === 'Enter') { var pn = $('#partNextBtn'); if (pn) { e.preventDefault(); pn.click(); } return; }
+        if (/^[1-4]$/.test(e.key)) { var po = document.querySelectorAll('[data-partopt]')[+e.key - 1]; if (po) po.click(); return; }
+        if (e.key.toLowerCase() === 's' || e.key.toLowerCase() === 'r') {
+          if (state.partQuiz && state.partQuiz.qs[state.partQuiz.i]) speak(state.partQuiz.qs[state.partQuiz.i].full);
+          return;
+        }
+      } else if (state.specialTab === 'conj') {
         if (e.key === 'Enter') { var cn = $('#conjNextBtn'); if (cn) { e.preventDefault(); cn.click(); } return; }
         if (/^[1-4]$/.test(e.key)) { var co = document.querySelectorAll('[data-conjopt]')[+e.key - 1]; if (co) co.click(); return; }
         if (e.key.toLowerCase() === 's' || e.key.toLowerCase() === 'r') {
