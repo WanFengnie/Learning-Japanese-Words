@@ -581,6 +581,11 @@
   }
   function proPoolAll() {
     var raw = proPoolAllRaw();
+    /* 主动选了课程或时间筛选时，直接复习所选范围（优先未归档），不再强制按到期拦截 */
+    if (state.reviewLesson || hasReviewTimeFilters()) {
+      var ungrad = raw.filter(function (c) { return !isGrad(c.w); });
+      return ungrad.length ? ungrad : raw;
+    }
     if (!state.reviewDueOnly) return raw;
     var now = Date.now();
     var left = todayRevLeft();
@@ -1237,6 +1242,7 @@
         '<p>当前无到期词，已掌握的 ' + rawLen + ' 个词将在各自周期到达后自动加入复习队列。</p>' +
         '<div class="continue-row" style="justify-content:center;margin-top:20px">' +
         '<button class="btn primary" data-rphase="list">查看已掌握词库</button>' +
+        '<button class="btn" id="revAllBtn">提前复习全部 (' + rawLen + ')</button>' +
         '<button class="btn" data-mode="study" data-lesson="' + (state.lesson || 1) + '">课程学习</button>' +
         '</div></div></div>';
     }
@@ -3907,6 +3913,12 @@
       return;
     }
     if (t.closest('#revBypassBtn')) {
+      state.revCapBypass = true;
+      resetReviewSession();
+      return;
+    }
+    if (t.closest('#revAllBtn')) {
+      state.reviewDueOnly = false;
       state.revCapBypass = true;
       resetReviewSession();
       return;
