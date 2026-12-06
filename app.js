@@ -858,8 +858,6 @@
     collapsed: {},        /* 词表分组折叠状态：键为「课号|组序」 */
     quizSegs: {},         /* 测验选中的生词表：课号 -> 组序数组；无键 = 全部 */
     cardShownAt: 0,       /* 当前卡片展示时间戳 */
-    deckRetries: {},      /* 学习卡片本轮回炉计数 */
-    reviewRetries: {},    /* 复习卡片本轮回炉计数 */
     blind: null,          /* 磨耳朵盲听连播状态 */
     specialTab: 'num',    /* 专项训练子标签：num / scene / kata / conj / confuse */
     numCat: 'all',        /* 数字听写类别：all / num / yen / date / time / counter */
@@ -1097,7 +1095,6 @@
     if (state.deckSig !== sig) {
       state.deckSig = sig;
       state.deckLesson = state.lesson;
-      state.deckRetries = {};
       /* 默认不含已掌握词；选定生词表时仅取所选范围 */
       state.deck = list.map(function (_, i) { return i; }).filter(function (i) {
         if (allow && !allow[i]) return false;
@@ -1565,7 +1562,6 @@
           /* 不打乱，保持到期优先顺序 */
           state.reviewDeck = pool.slice();
           state.reviewDeckScope = scope;
-          state.reviewRetries = {};
           state.idx = 0;
           state.flipped = false;
         }
@@ -3408,26 +3404,6 @@
     } else if (res && res.capped) {
       toast('「' + word[0] + '」今天已加过分，明天再判「记住」才加分');
     }
-    /* 轮内间隔重现：判「忘记」时插入 3~5 张之后再次考察（每词最多回炉 2 次） */
-    if (lv === 1 && word) {
-      var rk = keyOf(word);
-      var offset = 3 + Math.floor(Math.random() * 3);
-      if (state.mode === 'review' && state.reviewDeck) {
-        var rr = state.reviewRetries || (state.reviewRetries = {});
-        if ((rr[rk] || 0) < 2) {
-          rr[rk] = (rr[rk] || 0) + 1;
-          var rpos = Math.min(state.reviewDeck.length, state.idx + 1 + offset);
-          state.reviewDeck.splice(rpos, 0, state.reviewDeck[state.idx]);
-        }
-      } else if (state.mode === 'study' && state.deck) {
-        var dr = state.deckRetries || (state.deckRetries = {});
-        if ((dr[rk] || 0) < 2) {
-          dr[rk] = (dr[rk] || 0) + 1;
-          var dpos = Math.min(state.deck.length, state.idx + 1 + offset);
-          state.deck.splice(dpos, 0, state.deck[state.idx]);
-        }
-      }
-    }
     state.flipped = false;
     if (state.mode === 'study' && !store.settings.showPro && res && res.lv >= LV_MAX) {
       /* 学习中标记掌握后即时移出当前队列，后续卡片自动前移 */
@@ -4076,7 +4052,6 @@
         state.reviewPhase = 'card';
         state.reviewDeck = lr.shown.slice();
         state.reviewDeckScope = lScope;
-        state.reviewRetries = {};
         state.idx = 0;
         state.flipped = false;
       }
