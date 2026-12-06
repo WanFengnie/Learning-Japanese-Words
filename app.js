@@ -1676,11 +1676,46 @@
   var allWordCache = null;
   var allWordEntryCache = null;
   var wordLessonMap = null;
+  var wordMetaMap = null;
+  function buildWordMeta(w, lesson) {
+    var k = w[0] || '';
+    var hasK = hasKanji(w);
+    var kStr = w[1] || '';
+    return {
+      w: w,
+      key: keyOf(w),
+      lesson: lesson || 0,
+      k: k,
+      kLen: k.length,
+      kFirst: k ? k[0] : '',
+      kLast: k.length > 1 ? k[k.length - 1] : '',
+      base: kanaBase(k),
+      skel: kanaSkeleton(k),
+      pos: posClass(w[2]),
+      hasK: hasK,
+      kanji: hasK ? (kStr.match(/[\u4e00-\u9fff]/g) || null) : null,
+      kanjiLen: kStr.length
+    };
+  }
+  function wordMetaOf(w, lesson) {
+    if (wordMetaMap) {
+      var m = wordMetaMap.get(w);
+      if (m) return m;
+    }
+    return buildWordMeta(w, lesson);
+  }
   function allWordEntries() {
     if (!allWordEntryCache) {
       allWordEntryCache = allWords();
       wordLessonMap = new Map();
-      allWordEntryCache.forEach(function (x) { wordLessonMap.set(x.w, x.lesson); });
+      wordMetaMap = new Map();
+      for (var i = 0; i < allWordEntryCache.length; i++) {
+        var x = allWordEntryCache[i];
+        wordLessonMap.set(x.w, x.lesson);
+        var m = buildWordMeta(x.w, x.lesson);
+        x.meta = m;
+        wordMetaMap.set(x.w, m);
+      }
     }
     return allWordEntryCache;
   }
@@ -1744,58 +1779,92 @@
     return hit;
   }
   /* 干扰项混淆度打分：越高越容易混淆（清浊/长短/促音/拗音、同长度、同首尾、同汉字、同词性、同课） */
-  function confuseScore(item, cand, type, itemLesson, candLesson) {
+  function confuseScoreMeta(m1, m2, isKji, l1, l2) {
     var score = 0;
-    var k1 = item[0] || '', k2 = cand[0] || '';
-    if (k1.length === k2.length) score += 14;
-    else if (Math.abs(k1.length - k2.length) === 1) score += 7;
-    if (k1 && k2 && k1[0] === k2[0]) score += 16;
-    if (k1.length > 1 && k2.length > 1 && k1[k1.length - 1] === k2[k2.length - 1]) score += 8;
-    var b1 = kanaBase(k1), b2 = kanaBase(k2);
-    if (b1 && b1 === b2) score += 45;
-    else {
-      var s1 = kanaSkeleton(k1), s2 = kanaSkeleton(k2);
-      if (s1 && s1 === s2) score += 42;
-    }
-    if (posClass(item[2]) === posClass(cand[2])) score += 10;
-    if (itemLesson && candLesson && itemLesson === candLesson) score += 18;
-    if (type === 'kji' || (hasKanji(item) && hasKanji(cand))) {
-      var ko = kanjiOverlap(item[1], cand[1]);
-      if (ko > 0) score += ko * 35;
-      if ((item[1] || '').length === (cand[1] || '').length) score += 8;
+    if (m1.kLen === m2.kLen) score += 14;
+    else if (m1.kLen - m2.kLen === 1 || m2.kLen - m1.kLen === 1) score += 7;
+    if (m1.kFirst && m1.kFirst === m2.kFirst) score += 16;
+    if (m1.kLast && m1.kLast === m2.kLast) score += 8;
+    if (m1.base && m1.base === m2.base) score += 45;
+    else if (m1.skel && m1.skel === m2.skel) score += 42;
+    if (m1.pos === m2.pos) score += 10;
+    if (l1 && l2 && l1 === l2) score += 18;
+    if (isKji || (m1.hasK && m2.hasK)) {
+      var ma = m1.kanji, mb = m2.kanji;
+      if (ma && mb) {
+        var hit = 0;
+        for (var j = 0; j < ma.length; j++) {
+          if (mb.indexOf(ma[j]) >= 0) hit++;
+        }
+        if (hit > 0) score += hit * 35;
+      }
+      if (m1.kanjiLen === m2.kanjiLen) score += 8;
     }
     return score;
   }
   function sortByConfuse(list, item, type, itemLesson) {
-    return shuffle(list).sort(function (a, b) {
-      var la = wordLessonMap ? wordLessonMap.get(a) : 0;
-      var lb = wordLessonMap ? wordLessonMap.get(b) : 0;
-      return confuseScore(item, b, type, itemLesson, lb) - confuseScore(item, a, type, itemLesson, la);
+    if (list.length <= 1) return list.slice();
+    allWordEntries();
+    var m1 = wordMetaOf(item, itemLesson || 0);
+    var l1 = itemLesson || m1.lesson;
+    var isKji = type === 'kji';
+    var scored = shuffle(list.slice()).map(function (w) {
+      var m2 = wordMetaOf(w, 0);
+      return { w: w, s: confuseScoreMeta(m1, m2, isKji, l1, m2.lesson) };
     });
+    scored.sort(function (a, b) { return b.s - a.s; });
+    return scored.map(function (x) { return x.w; });
   }
 
   function distractorWords(item, type, itemLesson) {
-    var seen = lvOf(item) > 0;
     var entries = allWordEntries();
-    if (!itemLesson && wordLessonMap) itemLesson = wordLessonMap.get(item) || 0;
-    var scored = [];
+    var m1 = wordMetaOf(item, itemLesson || 0);
+    var l1 = itemLesson || m1.lesson;
+    var marks = store.marks;
+    var r1 = marks[m1.key];
+    var seen = !!(r1 && r1.lv > 0);
+    var isKji = type === 'kji';
+    var itemDef = item[3], itemK = item[0], itemKanji = item[1], itemHasK = m1.hasK;
+    /* 高分桶 (>=20) 与中分桶 (1..19) 分层收集，避免对全库 7500+ 词排序 */
+    var high = [], mid = [], low = [];
     for (var i = 0; i < entries.length; i++) {
-      var e = entries[i], w = e.w;
+      var m2 = entries[i].meta, w = m2.w;
       if (w === item) continue;
-      if (w[3] === item[3]) continue;   /* 释义相同则两项皆对 */
-      if (w[0] === item[0]) continue;   /* 读音相同 */
-      if (hasKanji(item) && w[1] === item[1]) continue;   /* 表记相同 */
-      var sc = confuseScore(item, w, type, itemLesson, e.lesson);
-      if ((lvOf(w) > 0) === seen) sc += 12;
-      /* 同分项之间加入微扰，避免每次出题干扰项完全固化 */
-      scored.push({ w: w, s: sc + Math.random() * 4 });
+      if (w[3] === itemDef) continue;   /* 释义相同则两项皆对 */
+      if (w[0] === itemK) continue;   /* 读音相同 */
+      if (itemHasK && w[1] === itemKanji) continue;   /* 表记相同 */
+      var sc = confuseScoreMeta(m1, m2, isKji, l1, m2.lesson);
+      var rm = marks[m2.key];
+      if ((!!(rm && rm.lv > 0)) === seen) sc += 12;
+      if (sc >= 20) high.push({ w: w, s: sc + Math.random() * 4 });
+      else if (sc > 0) mid.push({ w: w, s: sc + Math.random() * 4 });
+      else low.push(w);
     }
-    scored.sort(function (a, b) { return b.s - a.s; });
-    return scored.slice(0, 80).map(function (x) { return x.w; });
+    var pool;
+    if (high.length >= 100) {
+      high.sort(function (a, b) { return b.s - a.s; });
+      pool = high;
+    } else if (high.length + mid.length >= 80) {
+      pool = high.concat(mid);
+      pool.sort(function (a, b) { return b.s - a.s; });
+    } else {
+      pool = high.concat(mid);
+      pool.sort(function (a, b) { return b.s - a.s; });
+      var need = 80 - pool.length;
+      if (need > 0 && low.length) {
+        for (var k = 0; k < need && low.length; k++) {
+          var idx = Math.floor(Math.random() * low.length);
+          pool.push({ w: low[idx], s: 0 });
+          low[idx] = low[low.length - 1];
+          low.pop();
+        }
+      }
+    }
+    return pool.slice(0, 80).map(function (x) { return x.w; });
   }
 
-  function buildReviewQuiz(scope, customCards) {
-    var candidates = customCards ? customCards.slice() : (scope === 'pro' ? proPoolAll() : duePool());
+  function buildReviewQuiz(scope, customCards, prePool) {
+    var candidates = customCards ? customCards.slice() : (prePool || (scope === 'pro' ? proPoolAll() : duePool()));
     var pool = candidates; /* 做题按所选词数取词，不使用翻卡的抽样上限 */
     if (!pool.length) return { scope: scope, qs: [], i: 0, score: 0, proCount: 0, avail: [], wrong: [], fixed: false, stat: {}, total: {} };
     /* 先截取候选词，再打乱 */
@@ -1897,7 +1966,7 @@
   function reviewPick(pi) {
     var q = state.rquiz;
     if (!q) return;
-    var cur = q.qs[q.i];
+    var cur = ensureQuestion(q.qs[q.i]);
     if (!cur || (cur.picked !== null && cur.picked !== undefined)) return;
     cur.picked = pi;
     cur.correct = (pi === cur.answer);
@@ -1917,8 +1986,9 @@
     var scope = state.reviewScope === 'pro' ? 'pro' : 'due';
     /* 池空且无进行中会话时显示空态 */
     if (!state.rquiz || (!state.rquiz.fixed && state.rquiz.scope !== scope)) {
-      if (!poolOf(scope).length) return viewReviewEmpty(scope);
-      state.rquiz = buildReviewQuiz(scope);
+      var initPool = scope === 'pro' ? proPoolAll() : duePool();
+      if (!initPool.length) return viewReviewEmpty(scope);
+      state.rquiz = buildReviewQuiz(scope, null, initPool);
     }
     var q = state.rquiz;
     if (!q.qs.length) return viewReviewEmpty(scope);
@@ -1967,7 +2037,7 @@
         '</div></div></div>';
     }
 
-    var cur = q.qs[q.i];
+    var cur = ensureQuestion(q.qs[q.i]);
     var tm = typeMeta(cur.type);
     var revealed = (cur.picked !== null && cur.picked !== undefined);
     if (!revealed && !cur.shownAt) cur.shownAt = Date.now();
@@ -2417,7 +2487,7 @@
         '</div></div></div>';
     }
 
-    var cur = q.qs[q.i];
+    var cur = ensureQuestion(q.qs[q.i]);
     var item = cur.item;
     var tm = typeMeta(cur.type);
     var revealed = (cur.picked !== null && cur.picked !== undefined);
@@ -2724,6 +2794,17 @@
     return { type: type, item: item, opts: opts, answer: answer, picked: null, correct: false, pro: null };
   }
 
+  /* 按需生成单题选项，避免组卷时一次性遍历全库生成上千题的选项造成切换卡顿 */
+  function ensureQuestion(q) {
+    if (!q || q.opts !== null) return q;
+    var pool = q._poolFor ? q._poolFor(q.item, q.type, q.lesson) : [];
+    var built = makeQuestion(q.type, q.item, pool);
+    q.opts = built.opts;
+    q.answer = built.answer;
+    q._poolFor = null;
+    return q;
+  }
+
   /* 组装一轮题目：onePerWord 为 true 时每词随机抽 1 种题型（用于到期复习），否则遍历全部勾选题型 */
   function composeQuiz(items, types, poolFor, lessonOf, onePerWord) {
     var qs = [], seen = {};
@@ -2734,9 +2815,12 @@
       var avail = shuffle(types.filter(function (t) { return !t.needKanji || kanjiQuizOk(w); }));
       if (onePerWord && avail.length > 1) avail = avail.slice(0, 1);
       avail.forEach(function (t) {
-        var q = makeQuestion(t.id, w, poolFor(w, t.id, les));
-        q.lesson = les;
-        qs.push(q);
+        qs.push({
+          type: t.id, item: w, lesson: les,
+          opts: t.id === 'inkana' ? [] : null,
+          answer: -1, picked: null, correct: false, pro: null,
+          _poolFor: t.id === 'inkana' ? null : poolFor
+        });
       });
     });
     shuffle(qs);          /* 题序整体打乱 */
@@ -3620,12 +3704,19 @@
   }
 
   function render() {
-    renderSidebar();
-    renderTopbar();
-    renderStage();
-    syncHash();
-    autoSpeak();
-    focusKanaInput();
+    inRender = true;
+    renderStatsCache = null;
+    try {
+      renderSidebar();
+      renderTopbar();
+      renderStage();
+      syncHash();
+      autoSpeak();
+      focusKanaInput();
+    } finally {
+      inRender = false;
+      renderStatsCache = null;
+    }
   }
   /* 输入题自动聚焦；触屏设备不主动弹键盘 */
   function focusKanaInput() {
@@ -3656,7 +3747,7 @@
     }
     var q = activeQuizSess();
     if (!q || !q.qs) return;
-    var cur = q.qs[q.i];
+    var cur = ensureQuestion(q.qs[q.i]);
     if (!cur) return;
     var answered = cur.picked !== null && cur.picked !== undefined;
     if (answered === !!SPEAK_BEFORE[cur.type]) return;
@@ -3790,6 +3881,7 @@
     var revm = t.closest('[data-revm]');
     if (revm) {
       var isDueM = revm.dataset.revm === 'due';
+      if (!!state.reviewDueOnly === isDueM) return;
       state.reviewDueOnly = isDueM;
       state.revCapBypass = !isDueM;
       if (isDueM) {
@@ -4105,7 +4197,7 @@
       if (state.mode === 'review') { reviewPick(+opt.dataset.opt); return; }
       if (!state.quiz) return;
       var q = state.quiz;
-      var cur = q.qs[q.i];
+      var cur = ensureQuestion(q.qs[q.i]);
       if (cur.picked !== null && cur.picked !== undefined) return;
       var pi = +opt.dataset.opt;
       cur.picked = pi;
