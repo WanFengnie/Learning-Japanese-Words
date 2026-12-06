@@ -2573,7 +2573,91 @@
     return o[3];
   }
 
-  /* ---------- 输入题：假名比对 ---------- */
+  /* ---------- 输入题：罗马音转假名 & 假名比对 ---------- */
+  var ROMAJI_MAP = {
+    'kya':'きゃ','kyu':'きゅ','kyo':'きょ','sha':'しゃ','shi':'し','shu':'しゅ','sho':'しょ',
+    'sya':'しゃ','syu':'しゅ','syo':'しょ','chi':'ち','cha':'ちゃ','chu':'ちゅ','cho':'ちょ',
+    'tya':'ちゃ','tyu':'ちゅ','tyo':'ちょ','tsu':'つ','nya':'にゃ','nyu':'にゅ','nyo':'にょ',
+    'hya':'ひゃ','hyu':'ひゅ','hyo':'ひょ','mya':'みゃ','myu':'みゅ','myo':'みょ',
+    'rya':'りゃ','ryu':'りゅ','ryo':'りょ','gya':'ぎゃ','gyu':'ぎゅ','gyo':'ぎょ',
+    'jya':'じゃ','jyu':'じゅ','jyo':'じょ','ja':'じゃ','ju':'じゅ','jo':'じょ',
+    'zya':'じゃ','zyu':'じゅ','zyo':'じょ','dya':'ぢゃ','dyu':'ぢゅ','dyo':'ぢょ',
+    'bya':'びゃ','byu':'びゅ','byo':'びょ','pya':'ぴゃ','pyu':'ぴゅ','pyo':'ぴょ',
+    'fya':'ふゃ','fyu':'ふゅ','fyo':'ふょ','ltu':'っ','xtu':'っ','ltsu':'っ','xtsu':'っ',
+    'lya':'ゃ','lyu':'ゅ','lyo':'ょ','xya':'ゃ','xyu':'ゅ','xyo':'ょ',
+    'ka':'か','ki':'き','ku':'く','ke':'け','ko':'こ',
+    'sa':'さ','si':'し','su':'す','se':'せ','so':'そ',
+    'ta':'た','ti':'ち','tu':'つ','te':'て','to':'と',
+    'na':'な','ni':'に','nu':'ぬ','ne':'ね','no':'の',
+    'ha':'は','hi':'ひ','hu':'ふ','fu':'ふ','he':'へ','ho':'ほ',
+    'ma':'ま','mi':'み','mu':'む','me':'め','mo':'も',
+    'ya':'や','yu':'ゆ','yo':'よ',
+    'ra':'ら','ri':'り','ru':'る','re':'れ','ro':'ろ',
+    'wa':'わ','wi':'うぃ','we':'うぇ','wo':'を',
+    'ga':'が','gi':'ぎ','gu':'ぐ','ge':'げ','go':'ご',
+    'za':'ざ','ji':'じ','zi':'じ','zu':'ず','ze':'ぜ','zo':'ぞ',
+    'da':'だ','di':'ぢ','du':'づ','de':'で','do':'ど',
+    'ba':'ば','bi':'び','bu':'ぶ','be':'べ','bo':'ぼ',
+    'pa':'ぱ','pi':'ぴ','pu':'ぷ','pe':'ぺ','po':'ぽ',
+    'fa':'ふぁ','fi':'ふぃ','fe':'ふぇ','fo':'ふぉ',
+    'va':'ゔぁ','vi':'ゔぃ','vu':'ゔ','ve':'ゔぇ','vo':'ゔぉ',
+    'la':'ぁ','li':'ぃ','lu':'ぅ','le':'ぇ','lo':'ぉ',
+    'xa':'ぁ','xi':'ぃ','xu':'ぅ','xe':'ぇ','xo':'ぉ',
+    'a':'あ','i':'い','u':'う','e':'え','o':'お','-':'ー'
+  };
+  function hiraToKata(s) {
+    return (s || '').replace(/[\u3041-\u3096]/g, function (c) {
+      return String.fromCharCode(c.charCodeAt(0) + 0x60);
+    });
+  }
+  function kataToHira(s) {
+    return (s || '').replace(/[\u30A1-\u30F6]/g, function (c) {
+      return String.fromCharCode(c.charCodeAt(0) - 0x60);
+    });
+  }
+  function isKataWord(s) {
+    var k = ((s || '').match(/[\u30A1-\u30FA\u30FC]/g) || []).length;
+    var h = ((s || '').match(/[\u3041-\u3096]/g) || []).length;
+    return k > h;
+  }
+  /* 将字符串中的罗马音实时转为假名；flushN 为 true 时末尾孤立 n 也转为 ん/ン */
+  function romajiToKana(str, toKata, flushN) {
+    var s = (str || '').toLowerCase();
+    var out = '', i = 0;
+    var pick = function (h) { return toKata ? hiraToKata(h) : h; };
+    while (i < s.length) {
+      var ch = s[i];
+      if (!/[a-z'\-]/.test(ch)) { out += str[i]; i++; continue; }
+      if (ch === '-') { out += 'ー'; i++; continue; }
+      if (s.slice(i, i + 2) === 'nn' || s.slice(i, i + 2) === "n'") {
+        out += pick('ん'); i += 2; continue;
+      }
+      if (ch === 'n') {
+        var nx = s[i + 1];
+        if (!nx) {
+          if (flushN) { out += pick('ん'); i++; continue; }
+          out += 'n'; i++; continue;
+        }
+        if (!/[aiueoyn']/.test(nx)) {
+          out += pick('ん'); i++; continue;
+        }
+      }
+      /* 促音：双写辅音（不含 n 和元音） */
+      if (s[i + 1] === ch && /[bcdfghjklmpqrstvwxyz]/.test(ch) && ch !== 'n') {
+        out += pick('っ'); i++; continue;
+      }
+      var matched = false;
+      for (var l = 4; l >= 1; l--) {
+        if (i + l <= s.length) {
+          var sub = s.slice(i, i + l);
+          if (ROMAJI_MAP[sub]) { out += pick(ROMAJI_MAP[sub]); i += l; matched = true; break; }
+        }
+      }
+      if (!matched) { out += str[i]; i++; }
+    }
+    return out;
+  }
+
   function normKana(s) {
     return String(s == null ? '' : s)
       .replace(/[\s　]/g, '')
@@ -2590,6 +2674,29 @@
     var alts = [normKana(answer)].concat(String(answer == null ? '' : answer).split(/[\/／]/).map(normKana));
     var bb = b.replace(/ー/g, '');
     return alts.some(function (a) { return a && (a === b || a.replace(/ー/g, '') === bb); });
+  }
+  /* 错因诊断：针对平片假名混用、长音、促音、清浊音给出友好提示 */
+  function diagnoseKanaErr(input, answer) {
+    var b = normKana(input);
+    if (!b) return '';
+    var alts = [normKana(answer)].concat(String(answer == null ? '' : answer).split(/[\/／]/).map(normKana)).filter(Boolean);
+    var bh = kataToHira(b);
+    for (var i = 0; i < alts.length; i++) {
+      var a = alts[i], ah = kataToHira(a);
+      if (bh === ah || bh.replace(/ー/g, '') === ah.replace(/ー/g, '')) {
+        return '平/片假名写混了（注意区分平假名与片假名）';
+      }
+      if (kanaSkeleton(bh) === kanaSkeleton(ah)) {
+        return '长音有误（注意 ー / う / あ 等长音）';
+      }
+      if (bh.replace(/[っつ]/g, '') === ah.replace(/[っつ]/g, '') && (bh.indexOf('っ') >= 0 || ah.indexOf('っ') >= 0)) {
+        return '促音有误（注意小「っ/ッ」）';
+      }
+      if (kanaBase(bh) === kanaBase(ah)) {
+        return '清浊音或拗音有误';
+      }
+    }
+    return '';
   }
   /* 长度格子：格数为标准答案假名数（小假名、长音符各算一格），多输入的字符追加虚线格 */
   function kanaCellsHtml(len, value, caret) {
@@ -2620,7 +2727,7 @@
     if (revealed) {
       return '<div class="answer-input done ' + (cur.correct ? 'ok' : 'no') + '">' +
         '<span class="ai-what">' + esc(String(cur.picked || '（空）')) + '</span>' +
-        (cur.correct ? '<em>正确</em>' : '<em>应写：' + esc(cur.item[0]) + '</em>') +
+        (cur.correct ? '<em>正确</em>' : '<em>' + (cur.kanaDiag ? esc(cur.kanaDiag) + ' · ' : '') + '应写：' + esc(cur.item[0]) + '</em>') +
         '</div>';
     }
     var len = Array.from(cur.item[0]).length;
@@ -2629,11 +2736,14 @@
       '<div class="kana-fill">' +
       '<div class="kc-row' + kanaSizeCls(len) + '" id="kanaCells" data-len="' + len + '" style="--n:' + len + '">' + kanaCellsHtml(len, '', 0) + '</div>' +
       '<input id="kanaInput" class="kana-raw" type="text" lang="ja" autocomplete="off" spellcheck="false"' +
-      (bank ? ' readonly inputmode="none"' : '') +
-      ' maxlength="' + len + '" aria-label="假名读音，共 ' + len + ' 格">' +
+      (bank ? ' readonly inputmode="none" maxlength="' + len + '"' : '') +
+      ' aria-label="假名读音，共 ' + len + ' 格">' +
       '</div></div>' +
       (bank ? kanaBankHtml(cur) : '') +
-      '<p class="ai-hint"></p>';
+      '<div class="ai-tools">' +
+      '<button class="btn" id="kanaHintBtn"' + (cur.hinted ? ' disabled' : '') + ' title="填入下一个 1 个假名（每题限一次）">' + (cur.hinted ? '已提示' : '提示 1 格') + '</button>' +
+      '<span class="ai-tip">' + (bank ? '点选下方假名拼出读音' : '支持直接敲罗马音自动转假名（如 taberu、kitte）') + '</span>' +
+      '</div>';
   }
 
   /* ---------- 假名点选：从一堆平/片假名里挑着填 ---------- */
@@ -2731,10 +2841,13 @@
     if (!sess || !sess.qs) return;
     var cur = sess.qs[sess.i];
     if (!cur || (cur.picked !== null && cur.picked !== undefined)) return;
-    if (!(inp.value || '').trim()) return;   /* 空答案不判错 */
-    var ok = kanaEq(inp.value, cur.item[0]);
-    cur.picked = inp.value || '（空）';
+    var raw = (inp.value || '').trim();
+    if (!raw) return;   /* 空答案不判错 */
+    var finalVal = romajiToKana(raw, isKataWord(cur.item[0]), true);
+    var ok = kanaEq(finalVal, cur.item[0]);
+    cur.picked = finalVal || '（空）';
     cur.correct = ok;
+    cur.kanaDiag = ok ? '' : diagnoseKanaErr(finalVal, cur.item[0]);
     if (ok) {
       sess.score++;
       if (state.mode === 'review' && sess.scope === 'pro') {
@@ -4092,6 +4205,27 @@
       render();
       return;
     }
+    if (t.closest('#kanaHintBtn')) {
+      var hq = activeQuizSess();
+      var hc = (hq && hq.qs) ? hq.qs[hq.i] : null;
+      var hinp = document.getElementById('kanaInput');
+      if (!hc || hc.hinted || !hinp || (hc.picked !== null && hc.picked !== undefined)) return;
+      var ansChars = Array.from(hc.item[0] || '');
+      var curChars = Array.from(hinp.value || '');
+      var pos = 0;
+      while (pos < ansChars.length && pos < curChars.length && curChars[pos] === ansChars[pos]) pos++;
+      if (pos >= ansChars.length) return;
+      hinp.value = ansChars.slice(0, pos + 1).join('') + curChars.slice(pos + 1).join('');
+      hc.hinted = true;
+      var hb = document.getElementById('kanaHintBtn');
+      if (hb) { hb.disabled = true; hb.textContent = '已提示'; }
+      syncKanaFill();
+      if (kanaBankOn()) markBankUsed();
+      else {
+        try { hinp.focus(); hinp.setSelectionRange(pos + 1, pos + 1); } catch (err) {}
+      }
+      return;
+    }
     if (t.closest('#kanaBankBtn')) {
       store.settings.kanaBank = !store.settings.kanaBank;
       saveStore();
@@ -4728,9 +4862,37 @@
     if (e.key === 'Escape') { si.value = ''; state.query = ''; renderStage(); }
   });
 
-  /* 输入题：键入与移动光标时同步长度格子 */
+  /* 输入题：罗马音实时转假名 + 同步长度格子 */
+  var kanaComposing = false;
+  function applyRomajiInput(inp) {
+    if (!inp || inp.readOnly || kanaComposing) return;
+    var val = inp.value || '';
+    if (!/[a-zA-Z'\-]/.test(val)) return;
+    var aq = activeQuizSess();
+    var ac = (aq && aq.qs) ? aq.qs[aq.i] : null;
+    var toKata = ac ? isKataWord(ac.item[0]) : false;
+    var caret = inp.selectionStart === null ? val.length : inp.selectionStart;
+    var head = romajiToKana(val.slice(0, caret), toKata, false);
+    var tail = val.slice(caret);
+    var next = head + tail;
+    if (next !== val) {
+      inp.value = next;
+      try { inp.setSelectionRange(head.length, head.length); } catch (err) {}
+    }
+  }
+  document.addEventListener('compositionstart', function (e) {
+    if (e.target && e.target.id === 'kanaInput') kanaComposing = true;
+  });
+  document.addEventListener('compositionend', function (e) {
+    if (e.target && e.target.id === 'kanaInput') {
+      kanaComposing = false;
+      applyRomajiInput(e.target);
+      syncKanaFill();
+    }
+  });
   document.addEventListener('input', function (e) {
     if (e.target && e.target.id === 'kanaInput') {
+      if (!e.isComposing) applyRomajiInput(e.target);
       syncKanaFill();
       if (kanaBankOn()) markBankUsed();
     }
