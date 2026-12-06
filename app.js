@@ -581,12 +581,12 @@
   }
   function proPoolAll() {
     var raw = proPoolAllRaw();
-    /* 主动选了课程或时间筛选时，直接复习所选范围（优先未归档），不再强制按到期拦截 */
-    if (state.reviewLesson || hasReviewTimeFilters()) {
+    /* 自选复习（主动复习）：返回筛选范围内全部词（优先未归档），不受到期和每日上限限制 */
+    if (!state.reviewDueOnly) {
       var ungrad = raw.filter(function (c) { return !isGrad(c.w); });
       return ungrad.length ? ungrad : raw;
     }
-    if (!state.reviewDueOnly) return raw;
+    /* 今日到期（被动复习）：仅推送已到期且未归档的词，受每日上限控制 */
     var now = Date.now();
     var left = todayRevLeft();
     return raw.filter(function (c) { return !isGrad(c.w) && dueOf(c.w) <= now; }).slice(0, left);
@@ -1191,30 +1191,36 @@
     var s = revStats();
     if (active === 'pro') {
       var pTip = s.proDueNow ? ('今日到期 ' + s.proDueNow + ' 词 · 已掌握 ' + s.pro + ' 词') : ('当前无到期 · 已掌握 ' + s.pro + ' 词');
-      return '<div class="rev-head-row"><b>到期复习</b><span>' + pTip + '</span></div>';
+      var dueOn = !!state.reviewDueOnly;
+      return '<div class="rev-head-row"><b>复习中心</b><span>' + pTip + '</span></div>' +
+        '<div class="sub-nav" style="margin-bottom:16px">' +
+        '<button data-revm="due" class="' + (dueOn ? 'on' : '') + '">今日到期（系统提醒）</button>' +
+        '<button data-revm="custom" class="' + (!dueOn ? 'on' : '') + '">自选复习（全题型）</button>' +
+        '</div>';
     }
     var wTip = s.review ? ('未掌握词汇 ' + s.review + ' 个') : '暂无错词';
     return '<div class="rev-head-row"><b>错词本</b><span>' + wTip + '</span></div>';
   }
 
-  /* 练法栏：测验 / 卡片 / 盲听 / 列表 + 筛选 */
+  /* 练法栏：测验 / 卡片 / 盲听 / 列表（自选复习自动展开课程与时间筛选） */
   function revModeBar(active) {
     var isPro = state.reviewScope === 'pro';
+    var isCustom = isPro && !state.reviewDueOnly;
     var s = revStats();
     var hasF = !!(state.reviewLesson || hasReviewTimeFilters());
-    var open = state.revFiltersOpen || state.reviewTime === 'custom' || state.reviewedTime === 'custom';
+    var open = isCustom || state.revFiltersOpen || state.reviewTime === 'custom' || state.reviewedTime === 'custom';
     var filters = open
       ? '<div class="rev-filters" aria-label="筛选">' +
         '<label class="rev-filter rev-time-label">课程' + revLessonSelect() + '</label>' +
         revTimeSelect(false) + revTimeSelect(true) + '</div>'
       : '';
     return '<div class="rev-mode"><div class="rev-actions">' +
-      '<button data-rphase="quiz" class="' + (active === 'quiz' ? 'on' : '') + '">' + (isPro ? '复习测验' : '错词测验') + '</button>' +
+      '<button data-rphase="quiz" class="' + (active === 'quiz' ? 'on' : '') + '">' + (isPro ? (isCustom ? '全题型测验' : '复习测验') : '错词测验') + '</button>' +
       '<button data-rphase="card" class="' + (active === 'card' ? 'on' : '') + '">' + (isPro ? '复习卡片' : '错词卡片') + '</button>' +
       '<button id="blindRevBtn" title="盲听连播当前词汇">盲听连播</button>' +
       '<button data-rphase="list" class="' + (active === 'list' ? 'on' : '') + '">' + (isPro ? '已掌握词库 (' + s.pro + ')' : '错词列表') + '</button>' +
-      '<button id="revFilterToggle" class="rev-filter-btn ' + (hasF ? 'on' : '') + '">' +
-      (hasF ? '筛选中' : '筛选') + (open ? ' ▴' : ' ▾') + '</button>' +
+      (isCustom || !isPro ? '<button id="revFilterToggle" class="rev-filter-btn ' + (hasF ? 'on' : '') + '">' +
+        (hasF ? '筛选中' : '筛选') + (open ? ' ▴' : ' ▾') + '</button>' : '') +
       '</div>' + filters + '</div>';
   }
 
@@ -1743,9 +1749,11 @@
     var lessonMap = {};
     cards.forEach(function (c) { lessonMap[keyOf(c.w)] = c.lesson; });
 
+    /* 仅被动「今日到期」模式每词抽 1 题快速唤醒；主动「自选复习」与列表测验按勾选题型完整出题 */
+    var onePerWord = (scope === 'pro' && !customCards && state.reviewDueOnly);
     var qs = composeQuiz(words, types, distractorWords, function (w) {
       return lessonMap[keyOf(w)] || state.lesson || 1;
-    }, scope === 'pro');
+    }, onePerWord);
 
     spokenKey = '';
     return {
@@ -2671,7 +2679,7 @@
     cards.forEach(function (c) { lessonMap[keyOf(c.w)] = c.lesson; });
     var qs = composeQuiz(words, types, distractorWords, function (w) {
       return lessonMap[keyOf(w)] || state.lesson || 1;
-    }, scope === 'pro');
+    });
     return {
       lesson: state.lesson, scope: state.mode === 'review' ? state.reviewScope : null,
       sig: 'wrong', qs: qs, i: 0, score: 0, proCount: 0, wrong: [],
@@ -3691,6 +3699,21 @@
 
     var rlBtn = t.closest('[data-rlesson]');
     if (rlBtn) { setReviewLesson(+rlBtn.dataset.rlesson); return; }
+
+    /* 复习模式切换：今日到期（被动） / 自选复习（主动） */
+    var revm = t.closest('[data-revm]');
+    if (revm) {
+      var isDueM = revm.dataset.revm === 'due';
+      state.reviewDueOnly = isDueM;
+      state.revCapBypass = !isDueM;
+      if (isDueM) {
+        state.reviewLesson = 0;
+        state.reviewTime = 'all'; state.reviewFrom = 0; state.reviewTo = 0;
+        state.reviewedTime = 'all'; state.reviewedFrom = 0; state.reviewedTo = 0;
+      }
+      resetReviewSession();
+      return;
+    }
 
     /* 复习练法切换 */
     var rpBtn = t.closest('[data-rphase]');
