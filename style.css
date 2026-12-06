@@ -509,6 +509,8 @@ button{font-family:inherit}
 .opt.right{background:var(--green-soft);border-color:rgba(46,114,86,.42);color:#1D5C43;font-weight:500}
 .opt.wrong{background:var(--red-soft);border-color:rgba(172,68,54,.42);color:#8E2A1F;font-weight:500}
 .opt.done{cursor:default}
+.think-gate{margin-top:26px;padding:28px 20px;border-radius:var(--r-md);border:1px dashed var(--ctl-edge-hi);background:var(--ctl-fill);display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center}
+.think-msg{font-size:13.5px;color:var(--muted)}
 .quiz-foot{margin-top:24px;display:flex;justify-content:space-between;align-items:center;min-height:40px}
 .feedback{font-size:13px;color:var(--muted)}
 .feedback.ok{color:var(--green);font-weight:500}

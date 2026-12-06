@@ -66,6 +66,10 @@
         quizQn: DEFAULT_QN, quizVer: 2, dailyGoal: DAILY_GOAL,
         /* 读音题选项是否附带汉字表记；关闭则只给假名 */
         optKanji: false,
+        /* 选择题选项数量（6 选 1 或 4 选 1） */
+        optCount: 6,
+        /* 先想后选：先看题干回忆 2 秒再展开选项 */
+        thinkFirst: false,
         /* 输入假名题是否改为从平/片假名中点选（默认手写） */
         kanaBank: false,
         /* 题型默认全开；出题时自动跳过不可用题型 */
@@ -483,7 +487,10 @@
       };
     });
   }
+  var inRender = false;
+  var renderStatsCache = null;
   function globalStats() {
+    if (inRender && renderStatsCache) return renderStatsCache;
     var total = 0, learned = 0, mastered = 0, review = 0, dueNow = 0, proDueNow = 0, proGrad = 0, seen = {}, now = Date.now();
     Object.keys(DATA).forEach(function (k) {
       (DATA[k] || []).forEach(function (w) {
@@ -504,20 +511,25 @@
         }
       });
     });
-    return {
+    var res = {
       total: total, learned: learned, mastered: mastered, review: review,
       dueNow: dueNow, proDueNow: proDueNow, proGrad: proGrad, allDueNow: dueNow + proDueNow,
       pro: mastered, proSample: Math.min(mastered, PRO_SAMPLE)
     };
+    if (inRender) renderStatsCache = res;
+    return res;
   }
   /* 排序：已到期优先（逾期越久越前），其次按到期时间；同到期时错误数多者在前 */
-  function dueFirst(a, b) {
+  function sortByDueFirst(arr) {
     var now = Date.now();
-    var da = dueOf(a.w), db = dueOf(b.w);
-    var oa = da <= now ? 0 : 1, ob = db <= now ? 0 : 1;
-    if (oa !== ob) return oa - ob;
-    if (da !== db) return da - db;
-    return errOf(b.w) - errOf(a.w);
+    arr.sort(function (a, b) {
+      var da = dueOf(a.w), db = dueOf(b.w);
+      var oa = da <= now ? 0 : 1, ob = db <= now ? 0 : 1;
+      if (oa !== ob) return oa - ob;
+      if (da !== db) return da - db;
+      return errOf(b.w) - errOf(a.w);
+    });
+    return arr;
   }
   /* 复习范围：选定课次则只扫该课，否则扫全库 */
   function revLessonKeys() {
@@ -559,7 +571,7 @@
         out.push({ lesson: +k, w: w, i: i, pro: false });
       });
     });
-    out.sort(dueFirst);
+    sortByDueFirst(out);
     return out;
   }
   function duePool() {
@@ -576,7 +588,7 @@
         if (lvOf(w) >= LV_MAX) { seen[key] = 1; out.push({ lesson: +k, w: w, i: i, pro: true }); }
       });
     });
-    out.sort(dueFirst);
+    sortByDueFirst(out);
     return out;
   }
   function proPoolAll() {
@@ -1662,8 +1674,18 @@
   /* ---------- 复习做题 ---------- */
   /* 全库词池：复习跨课出题，干扰项从这里取 */
   var allWordCache = null;
+  var allWordEntryCache = null;
+  var wordLessonMap = null;
+  function allWordEntries() {
+    if (!allWordEntryCache) {
+      allWordEntryCache = allWords();
+      wordLessonMap = new Map();
+      allWordEntryCache.forEach(function (x) { wordLessonMap.set(x.w, x.lesson); });
+    }
+    return allWordEntryCache;
+  }
   function allWordsFlat() {
-    if (!allWordCache) allWordCache = allWords().map(function (x) { return x.w; });
+    if (!allWordCache) allWordCache = allWordEntries().map(function (x) { return x.w; });
     return allWordCache;
   }
   /* 词性归类：动词 / 形容词 / 名词（含代词、サ变名词）/ 其余保持原词性 */
@@ -1674,7 +1696,6 @@
     if (p.charAt(0) === '名' || p === '代') return 'n';
     return p;
   }
-  /* 干扰项按优先级排序：同熟悉度且同词性优先，其次同熟悉度，最后全库；各档内打乱 */
   /* 假名音近基形：清浊/半浊音归一、移除长音/促音/小假名，用于识别易混读音 */
   var KANA_DAKU_MAP = {
     'が':'か','ぎ':'き','ぐ':'く','げ':'け','ご':'こ',
@@ -1689,10 +1710,30 @@
     'パ':'ハ','ピ':'ヒ','プ':'フ','ペ':'ヘ','ポ':'ホ',
     'ヴ':'ウ'
   };
+  var KANA_VOWEL_ROW = {
+    'あ':'あ','か':'あ','さ':'あ','た':'あ','な':'あ','は':'あ','ま':'あ','や':'あ','ら':'あ','わ':'あ',
+    'い':'い','き':'い','し':'い','ち':'い','に':'い','ひ':'い','み':'い','り':'い',
+    'う':'う','く':'う','す':'う','つ':'う','ぬ':'う','ふ':'う','む':'う','ゆ':'う','る':'う',
+    'え':'え','け':'え','せ':'え','て':'え','ね':'え','へ':'え','め':'え','れ':'え',
+    'お':'お','こ':'お','そ':'お','と':'お','の':'お','ほ':'お','も':'お','よ':'お','ろ':'お','を':'お'
+  };
   function kanaBase(s) {
     return (s || '').replace(/[ーっッゃゅょぁぃぅぇぉャュョァィゥェォ]/g, '').replace(/./g, function (ch) {
       return KANA_DAKU_MAP[ch] || ch;
     });
+  }
+  /* 进一步折叠平假名长音（如 おばあさん → おばさん、こうこう → ここ、せんせい → せんせ） */
+  function kanaSkeleton(s) {
+    var b = kanaBase(s), out = '';
+    for (var i = 0; i < b.length; i++) {
+      var ch = b[i], prev = out ? out[out.length - 1] : '';
+      var pv = KANA_VOWEL_ROW[prev] || '';
+      if (i > 0 && ((ch === pv) || (ch === 'う' && (pv === 'お' || pv === 'う')) || (ch === 'い' && (pv === 'え' || pv === 'い')))) {
+        continue;
+      }
+      out += ch;
+    }
+    return out;
   }
   function kanjiOverlap(a, b) {
     var ma = (a || '').match(/[\u4e00-\u9fff]/g);
@@ -1702,14 +1743,22 @@
     ma.forEach(function (ch) { if (mb.indexOf(ch) >= 0) hit++; });
     return hit;
   }
-  /* 干扰项混淆度打分：越高越容易混淆（优先同汉字、清浊长短促拗音易混、首尾同音、音长相近） */
-  function confuseScore(item, cand, type) {
+  /* 干扰项混淆度打分：越高越容易混淆（清浊/长短/促音/拗音、同长度、同首尾、同汉字、同词性、同课） */
+  function confuseScore(item, cand, type, itemLesson, candLesson) {
     var score = 0;
     var k1 = item[0] || '', k2 = cand[0] || '';
-    if (Math.abs(k1.length - k2.length) <= 1) score += 10;
-    if (k1 && k2 && k1[0] === k2[0]) score += 12;
+    if (k1.length === k2.length) score += 14;
+    else if (Math.abs(k1.length - k2.length) === 1) score += 7;
+    if (k1 && k2 && k1[0] === k2[0]) score += 16;
     if (k1.length > 1 && k2.length > 1 && k1[k1.length - 1] === k2[k2.length - 1]) score += 8;
-    if (kanaBase(k1) === kanaBase(k2)) score += 40;
+    var b1 = kanaBase(k1), b2 = kanaBase(k2);
+    if (b1 && b1 === b2) score += 45;
+    else {
+      var s1 = kanaSkeleton(k1), s2 = kanaSkeleton(k2);
+      if (s1 && s1 === s2) score += 42;
+    }
+    if (posClass(item[2]) === posClass(cand[2])) score += 10;
+    if (itemLesson && candLesson && itemLesson === candLesson) score += 18;
     if (type === 'kji' || (hasKanji(item) && hasKanji(cand))) {
       var ko = kanjiOverlap(item[1], cand[1]);
       if (ko > 0) score += ko * 35;
@@ -1717,24 +1766,32 @@
     }
     return score;
   }
-  function sortByConfuse(list, item, type) {
+  function sortByConfuse(list, item, type, itemLesson) {
     return shuffle(list).sort(function (a, b) {
-      return confuseScore(item, b, type) - confuseScore(item, a, type);
+      var la = wordLessonMap ? wordLessonMap.get(a) : 0;
+      var lb = wordLessonMap ? wordLessonMap.get(b) : 0;
+      return confuseScore(item, b, type, itemLesson, lb) - confuseScore(item, a, type, itemLesson, la);
     });
   }
 
-  function distractorWords(item, type) {
-    var seen = lvOf(item) > 0, pc = posClass(item[2]), t1 = [], t2 = [], t3 = [];
-    allWordsFlat().forEach(function (w) {
-      if (w === item) return;
-      if (w[3] === item[3]) return;   /* 释义相同则两项皆对 */
-      if (w[0] === item[0]) return;   /* 读音相同 */
-      if (hasKanji(item) && w[1] === item[1]) return;   /* 表记相同 */
-      if ((lvOf(w) > 0) !== seen) t3.push(w);
-      else if (posClass(w[2]) === pc) t1.push(w);
-      else t2.push(w);
-    });
-    return sortByConfuse(shuffle(t1).slice(0, 60), item, type).concat(sortByConfuse(shuffle(t2).slice(0, 40), item, type), shuffle(t3).slice(0, 20));
+  function distractorWords(item, type, itemLesson) {
+    var seen = lvOf(item) > 0;
+    var entries = allWordEntries();
+    if (!itemLesson && wordLessonMap) itemLesson = wordLessonMap.get(item) || 0;
+    var scored = [];
+    for (var i = 0; i < entries.length; i++) {
+      var e = entries[i], w = e.w;
+      if (w === item) continue;
+      if (w[3] === item[3]) continue;   /* 释义相同则两项皆对 */
+      if (w[0] === item[0]) continue;   /* 读音相同 */
+      if (hasKanji(item) && w[1] === item[1]) continue;   /* 表记相同 */
+      var sc = confuseScore(item, w, type, itemLesson, e.lesson);
+      if ((lvOf(w) > 0) === seen) sc += 12;
+      /* 同分项之间加入微扰，避免每次出题干扰项完全固化 */
+      scored.push({ w: w, s: sc + Math.random() * 4 });
+    }
+    scored.sort(function (a, b) { return b.s - a.s; });
+    return scored.slice(0, 80).map(function (x) { return x.w; });
   }
 
   function buildReviewQuiz(scope, customCards) {
@@ -1915,17 +1972,6 @@
     var revealed = (cur.picked !== null && cur.picked !== undefined);
     if (!revealed && !cur.shownAt) cur.shownAt = Date.now();
     var pt = promptOf(cur);
-    var jpOpt = (cur.type === 'c2j' || cur.type === 'k2y' || cur.type === 'kji');
-    var opts = cur.opts.map(function (o, i) {
-      var cls = 'opt';
-      if (revealed) {
-        if (i === cur.answer) cls += ' right';
-        else if (i === cur.picked) cls += ' wrong';
-        cls += ' done';
-      }
-      return '<button class="' + cls + '" data-opt="' + i + '"><span class="idx">' + 'ABCD'[i] + '</span>' +
-        '<span class="' + (jpOpt ? 'jp' : '') + '">' + esc(optLabel(cur, o)) + '</span></button>';
-    }).join('');
 
     var fb = '';
     if (revealed) {
@@ -1952,12 +1998,12 @@
       '<div class="q-card">' +
       pt.prompt +
       (pt.tip ? '<div class="q-tip">' + pt.tip + '</div>' : '') +
-      (cur.type === 'inkana' ? inputHtml(cur, revealed) : '<div class="opts">' + opts + '</div>') +
+      renderQuizOptsHtml(cur, revealed, 'data-opt') +
       '<div class="quiz-foot"><div class="feedback ' + (revealed ? (cur.correct ? 'ok' : 'no') : '') + '">' + fb + '</div>' +
       (!revealed && scope === 'pro' && !cur.isRetry ? '<button class="btn" id="gradCurBtn" title="不再主动提醒，可在已掌握词库手动恢复 (G)">熟词归档</button>' : '') +
       (revealed ? '<button class="btn dark" id="quizNext">' + (q.i + 1 >= q.qs.length ? '看结果' : '下一题') + '</button>'
         : (cur.type === 'inkana' ? '<button class="btn dark" id="kanaSubmit">提交</button>' : '')) +
-      '</div></div><div class="kbd-hint"><kbd>1</kbd>-<kbd>4</kbd> 选择 · <kbd>Enter</kbd> 提交/下一题 · <kbd>S</kbd>/<kbd>R</kbd> 发音' + (scope === 'pro' ? ' · <kbd>G</kbd> 熟词归档' : '') + '</div></div>';
+      '</div></div>' + kbdHintHtml(cur, scope === 'pro' ? ' · <kbd>G</kbd> 熟词归档' : '') + '</div>';
   }
 
   /* ---------- 复习：词条列表（整池总览） ---------- */
@@ -2171,14 +2217,27 @@
   }
   /* 读音题选项是否带汉字表记 */
   function optKanji() { return !!store.settings.optKanji; }
+  function optCount() { return store.settings.optCount === 4 ? 4 : 6; }
+  function thinkFirstOn() { return !!store.settings.thinkFirst; }
   function optKjChip() {
     return '<button class="chip' + (optKanji() ? ' on' : '') + '" id="optKjBtn"' +
       ' title="「中→日」题的读音选项后面是否附上汉字表记">选项带汉字</button>';
   }
+  function optCountChip() {
+    var six = optCount() === 6;
+    return '<button class="chip' + (six ? ' on' : '') + '" id="optCountBtn"' +
+      ' title="切换选择题选项数量：6 选 1（更难）或 4 选 1">6 选项</button>';
+  }
+  function thinkFirstChip() {
+    return '<button class="chip' + (thinkFirstOn() ? ' on' : '') + '" id="thinkFirstBtn"' +
+      ' title="先看题干回忆 2 秒再展开选项，避免直接看选项蒙猜">先想后选</button>';
+  }
   /* 选项样式开关：单独成行，相关题型可用时才显示 */
   function optStyleBar(availIds) {
     var has = function (id) { return (availIds || []).indexOf(id) >= 0; };
+    var hasChoice = ['j2c', 'c2j', 'listen', 'k2y', 'kji'].some(has);
     var chips = '';
+    if (hasChoice) chips += optCountChip() + thinkFirstChip();
     if (has('c2j')) chips += optKjChip();
     if (has('inkana')) chips += kanaBankChip();
     return chips ? '<div class="qt-bar qt-opt"><em>选项</em>' + chips + '</div>' : '';
@@ -2366,18 +2425,6 @@
     var pt = promptOf(cur);
     var prompt = pt.prompt, tip = pt.tip;
 
-    var jpOpt = (cur.type === 'c2j' || cur.type === 'k2y' || cur.type === 'kji');
-    var opts = cur.opts.map(function (o, i) {
-      var cls = 'opt';
-      if (revealed) {
-        if (i === cur.answer) cls += ' right';
-        else if (i === cur.picked) cls += ' wrong';
-        cls += ' done';
-      }
-      return '<button class="' + cls + '" data-opt="' + i + '"><span class="idx">' + 'ABCD'[i] + '</span>' +
-        '<span class="' + (jpOpt ? 'jp' : '') + '">' + esc(optLabel(cur, o)) + '</span></button>';
-    }).join('');
-
     return '<div class="quiz">' +
       '<div class="quiz-head">' +
       '<span>第 ' + state.lesson + ' 课' + segLabel(state.lesson, sel) + ' · 第 ' + (q.i + 1) + ' / ' + q.qs.length + ' 题</span>' +
@@ -2386,7 +2433,7 @@
       '<div class="q-card">' +
       prompt +
       (tip ? '<div class="q-tip">' + tip + '</div>' : '') +
-      (cur.type === 'inkana' ? inputHtml(cur, revealed) : '<div class="opts">' + opts + '</div>') +
+      renderQuizOptsHtml(cur, revealed, 'data-opt') +
       '<div class="quiz-foot"><div class="feedback ' + (revealed ? (cur.correct ? 'ok' : 'no') : '') + '">' +
       (revealed ? (cur.isRetry
         ? (cur.correct ? '轮内巩固通过' : '正确答案：' + esc(answerText(cur)) + '（稍后将继续巩固）')
@@ -2397,7 +2444,50 @@
       '</div>' +
       (revealed ? '<button class="btn dark" id="quizNext">下一题</button>'
         : (cur.type === 'inkana' ? '<button class="btn dark" id="kanaSubmit">提交</button>' : '')) +
-      '</div></div><div class="kbd-hint"><kbd>1</kbd>-<kbd>4</kbd> 选择 · <kbd>Enter</kbd> 提交/下一题 · <kbd>S</kbd>/<kbd>R</kbd> 发音</div></div>';
+      '</div></div>' + kbdHintHtml(cur) + '</div>';
+  }
+
+  var thinkTimer = null;
+  function clearThinkTimer() {
+    if (thinkTimer) { clearTimeout(thinkTimer); thinkTimer = null; }
+  }
+  /* 选择题选项区渲染：支持 4/6 选项与「先想后选」2s 延迟展开 */
+  function renderQuizOptsHtml(cur, revealed, attrName) {
+    if (cur.type === 'inkana') return inputHtml(cur, revealed);
+    if (!revealed && thinkFirstOn() && !cur.optsShown) {
+      clearThinkTimer();
+      thinkTimer = setTimeout(function () {
+        thinkTimer = null;
+        if (!cur.optsShown && (cur.picked === null || cur.picked === undefined)) {
+          cur.optsShown = true;
+          render();
+        }
+      }, 2000);
+      return '<div class="think-gate">' +
+        '<span class="think-msg">先看题干回忆读音/释义… 2 秒后展开选项</span>' +
+        '<button class="btn" id="revealOptsBtn">立即看选项 (Space)</button>' +
+        '</div>';
+    }
+    var jpOpt = (cur.type === 'c2j' || cur.type === 'k2y' || cur.type === 'kji');
+    var letters = 'ABCDEF';
+    var opts = cur.opts.map(function (o, i) {
+      var cls = 'opt';
+      if (revealed) {
+        if (i === cur.answer) cls += ' right';
+        else if (i === cur.picked) cls += ' wrong';
+        cls += ' done';
+      }
+      return '<button class="' + cls + '" ' + attrName + '="' + i + '"><span class="idx">' + (letters[i] || (i + 1)) + '</span>' +
+        '<span class="' + (jpOpt ? 'jp' : '') + '">' + esc(optLabel(cur, o)) + '</span></button>';
+    }).join('');
+    return '<div class="opts">' + opts + '</div>';
+  }
+  function kbdHintHtml(cur, extra) {
+    var n = (cur.opts && cur.opts.length) ? cur.opts.length : 4;
+    var act = (cur.type !== 'inkana' && thinkFirstOn() && !cur.optsShown && (cur.picked === null || cur.picked === undefined))
+      ? '<kbd>Space</kbd> 看选项'
+      : '<kbd>1</kbd>-<kbd>' + n + '</kbd> 选择';
+    return '<div class="kbd-hint">' + act + ' · <kbd>Enter</kbd> 提交/下一题 · <kbd>S</kbd>/<kbd>R</kbd> 发音' + (extra || '') + '</div>';
   }
 
   function optLabel(cur, o) {
@@ -2606,26 +2696,27 @@
   /* 单题：按题型生成题干与选项，answer 为正确项下标 */
   function makeQuestion(type, item, pool) {
     var opts, dis, answer = -1;
+    var disN = optCount() - 1;
 
     /* 输入题无选项，答案比对见 kanaEq */
     if (type === 'inkana') {
       return { type: type, item: item, opts: [], answer: -1, picked: null, correct: false, pro: null };
     }
     if (type === 'kji') {
-      dis = distractors(pool.filter(kanjiQuizOk), item, function (x) { return x[1]; }, 3)
+      dis = distractors(pool.filter(kanjiQuizOk), item, function (x) { return x[1]; }, disN)
         .map(function (x) { return x[1]; });
       opts = shuffle([item[1]].concat(dis));
       answer = opts.indexOf(item[1]);
     } else if (type === 'k2y') {
       /* 读音题干扰项不得与正确项同音 */
-      dis = distractors(pool, item, function (x) { return x[0]; }, 3)
+      dis = distractors(pool, item, function (x) { return x[0]; }, disN)
         .map(function (x) { return x[0]; });
       opts = shuffle([item[0]].concat(dis));
       answer = opts.indexOf(item[0]);
     } else {
       /* c2j 按读音去重；j2c / listen 按释义去重 */
       var keyFn = function (x) { return type === 'c2j' ? x[0] : x[3]; };
-      dis = distractors(pool, item, keyFn, 3);
+      dis = distractors(pool, item, keyFn, disN);
       opts = shuffle([item].concat(dis));
       opts.forEach(function (o, i) { if (o === item) answer = i; });
     }
@@ -2639,11 +2730,12 @@
     shuffle(items.slice()).forEach(function (w) {
       if (seen[keyOf(w)]) return;      /* 同一个词只遍历一遍 */
       seen[keyOf(w)] = 1;
+      var les = lessonOf(w);
       var avail = shuffle(types.filter(function (t) { return !t.needKanji || kanjiQuizOk(w); }));
       if (onePerWord && avail.length > 1) avail = avail.slice(0, 1);
       avail.forEach(function (t) {
-        var q = makeQuestion(t.id, w, poolFor(w, t.id));
-        q.lesson = lessonOf(w);
+        var q = makeQuestion(t.id, w, poolFor(w, t.id, les));
+        q.lesson = les;
         qs.push(q);
       });
     });
@@ -3068,11 +3160,11 @@
       : activeTypesByWords(words);
     var lessonMap = {};
     picked.forEach(function (c) { lessonMap[keyOf(c.w)] = c.lesson || 1; });
-    var qs = composeQuiz(words, types, function (w, tid) {
-      /* 优先从同专项池里抽干扰项，够用则不扫描全库 */
+    var qs = composeQuiz(words, types, function (w, tid, les) {
+      /* 优先从同专项池里全量按混淆度排序，不够再从全库补齐 */
       var local = words.filter(function (x) { return x !== w && x[3] !== w[3] && x[0] !== w[0]; });
-      if (local.length >= 12) return sortByConfuse(shuffle(local).slice(0, 30), w, tid);
-      return sortByConfuse(local, w, tid).concat(distractorWords(w, tid));
+      if (local.length >= 12) return sortByConfuse(local, w, tid, les);
+      return sortByConfuse(local, w, tid, les).concat(distractorWords(w, tid, les));
     }, function (w) { return lessonMap[keyOf(w)] || 1; }, true);
     spokenKey = '';
     return { qs: qs, i: 0, score: 0, proCount: 0, wrong: [], stat: {}, total: wordTotals(qs) };
@@ -3361,23 +3453,17 @@
     }
     var cur = q.qs[q.i], tm = typeMeta(cur.type), revealed = (cur.picked !== null && cur.picked !== undefined);
     if (!revealed && !cur.shownAt) cur.shownAt = Date.now();
-    var pt = promptOf(cur), jpOpt = (cur.type === 'c2j' || cur.type === 'k2y' || cur.type === 'kji');
-    var opts = cur.opts.map(function (o, i) {
-      var cls = 'opt';
-      if (revealed) { if (i === cur.answer) cls += ' right'; else if (i === cur.picked) cls += ' wrong'; cls += ' done'; }
-      return '<button class="' + cls + '" data-spopt="' + i + '"><span class="idx">' + 'ABCD'[i] + '</span>' +
-        '<span class="' + (jpOpt ? 'jp' : '') + '">' + esc(optLabel(cur, o)) + '</span></button>';
-    }).join('');
+    var pt = promptOf(cur);
     var fb = revealed ? (cur.correct ? '正确' : '正确答案：' + esc(answerText(cur))) : '';
     return '<div class="sp-wrap">' + headBar + modeBar +
       '<div class="quiz"><div class="quiz-head"><span>' + esc(title) + ' · 第 ' + (q.i + 1) + ' / ' + q.qs.length + ' 题</span>' +
       '<span class="q-badge">' + tm.label + '</span></div>' +
       '<div class="q-card">' + pt.prompt + (pt.tip ? '<div class="q-tip">' + pt.tip + '</div>' : '') +
-      (cur.type === 'inkana' ? inputHtml(cur, revealed) : '<div class="opts">' + opts + '</div>') +
+      renderQuizOptsHtml(cur, revealed, 'data-spopt') +
       '<div class="quiz-foot"><div class="feedback ' + (revealed ? (cur.correct ? 'ok' : 'no') : '') + '">' + fb + '</div>' +
       (revealed ? '<button class="btn dark" id="spQuizNext">下一题</button>'
         : (cur.type === 'inkana' ? '<button class="btn dark" id="spKanaSubmit">提交</button>' : '')) +
-      '</div></div><div class="kbd-hint"><kbd>1</kbd>-<kbd>4</kbd> 选择 · <kbd>Enter</kbd> 提交/下一题 · <kbd>S</kbd>/<kbd>R</kbd> 发音</div></div></div>';
+      '</div></div>' + kbdHintHtml(cur) + '</div></div>';
   }
 
   function viewSpecial() {
@@ -3887,6 +3973,30 @@
     if (t.closest('#optKjBtn')) {
       store.settings.optKanji = !store.settings.optKanji;
       saveStore();
+      render();
+      return;
+    }
+    if (t.closest('#optCountBtn')) {
+      store.settings.optCount = (optCount() === 6 ? 4 : 6);
+      saveStore();
+      clearThinkTimer();
+      if (state.mode === 'review') state.rquiz = buildReviewQuiz(state.reviewScope);
+      else if (state.mode === 'quiz' && state.lesson) state.quiz = buildQuiz(state.lesson);
+      render();
+      return;
+    }
+    if (t.closest('#thinkFirstBtn')) {
+      store.settings.thinkFirst = !store.settings.thinkFirst;
+      saveStore();
+      clearThinkTimer();
+      render();
+      return;
+    }
+    if (t.closest('#revealOptsBtn')) {
+      var aq = activeQuizSess();
+      var ac = (aq && aq.qs) ? aq.qs[aq.i] : null;
+      if (ac) ac.optsShown = true;
+      clearThinkTimer();
       render();
       return;
     }
@@ -4601,7 +4711,8 @@
             var sn = $('#spQuizNext'); if (sn) sn.click();
             return;
           }
-          if (/^[1-4]$/.test(e.key)) { var so = document.querySelectorAll('[data-spopt]')[+e.key - 1]; if (so) so.click(); return; }
+          if (/^[1-6]$/.test(e.key)) { var so = document.querySelectorAll('[data-spopt]')[+e.key - 1]; if (so) so.click(); return; }
+          if (e.code === 'Space') { var srb = $('#revealOptsBtn'); if (srb) { e.preventDefault(); srb.click(); return; } }
           if (e.key.toLowerCase() === 's' || e.key.toLowerCase() === 'r') {
             var sqk = activeQuizSess(); if (sqk && sqk.qs && sqk.qs[sqk.i]) speak(sqk.qs[sqk.i].item[0]);
             return;
@@ -4632,7 +4743,8 @@
         }
         var nb = $('#quizNext'); if (nb) nb.click();
       }
-      if (/^[1-4]$/.test(e.key)) { var ob = document.querySelectorAll('[data-opt]')[+e.key - 1]; if (ob) ob.click(); }
+      if (/^[1-6]$/.test(e.key)) { var ob = document.querySelectorAll('[data-opt]')[+e.key - 1]; if (ob) ob.click(); }
+      if (e.code === 'Space') { var rb = $('#revealOptsBtn'); if (rb) { e.preventDefault(); rb.click(); return; } }
       if (e.key.toLowerCase() === 's' || e.key.toLowerCase() === 'r') {
         var qs = state.mode === 'review' ? state.rquiz : state.quiz;
         if (qs && qs.qs && qs.qs[qs.i]) speak(qs.qs[qs.i].item[0]);
