@@ -1672,6 +1672,43 @@
   }
 
   /* ---------- 复习做题 ---------- */
+  /* 中文释义拆分与语义冲突检测：防止同题出现近义/重叠释义的选项 */
+  var DEF_SYNONYMS = [
+    [/打搅/g, '打扰'],
+    [/失敬/g, '失礼'],
+    [/不礼貌/g, '失礼'],
+    [/不好意思/g, '对不起'],
+    [/抱歉/g, '对不起'],
+    [/非常感谢/g, '感谢'],
+    [/多谢/g, '感谢'],
+    [/谢谢/g, '感谢']
+  ];
+  function defSegments(defStr) {
+    var s = String(defStr || '')
+      .replace(/[（(][^）)]*[）)]/g, '')
+      .replace(/[～~…・･\s　]/g, '');
+    for (var i = 0; i < DEF_SYNONYMS.length; i++) {
+      s = s.replace(DEF_SYNONYMS[i][0], DEF_SYNONYMS[i][1]);
+    }
+    var parts = s.split(/[，,、；;\/／]/), out = [];
+    for (var j = 0; j < parts.length; j++) {
+      var p = parts[j].replace(/[了着过的地得啊呀吧呢吗]+$/g, '');
+      if (p) out.push(p);
+    }
+    return out;
+  }
+  function defsConflict(segsA, segsB) {
+    if (!segsA || !segsB || !segsA.length || !segsB.length) return false;
+    for (var i = 0; i < segsA.length; i++) {
+      var a = segsA[i];
+      for (var j = 0; j < segsB.length; j++) {
+        var b = segsB[j];
+        if (a === b) return true;
+        if (a.length >= 2 && b.length >= 2 && (a.indexOf(b) >= 0 || b.indexOf(a) >= 0)) return true;
+      }
+    }
+    return false;
+  }
   /* 全库词池：复习跨课出题，干扰项从这里取 */
   var allWordCache = null;
   var allWordEntryCache = null;
@@ -1681,6 +1718,7 @@
     var k = w[0] || '';
     var hasK = hasKanji(w);
     var kStr = w[1] || '';
+    var kChars = hasK ? (kStr.match(/[\u4e00-\u9fff]/g) || null) : null;
     return {
       w: w,
       key: keyOf(w),
@@ -1693,8 +1731,10 @@
       skel: kanaSkeleton(k),
       pos: posClass(w[2]),
       hasK: hasK,
-      kanji: hasK ? (kStr.match(/[\u4e00-\u9fff]/g) || null) : null,
-      kanjiLen: kStr.length
+      kanji: kChars,
+      kanjiStr: kChars ? kChars.join('') : '',
+      kanjiLen: kStr.length,
+      defSegs: defSegments(w[3])
     };
   }
   function wordMetaOf(w, lesson) {
@@ -1824,6 +1864,7 @@
     var r1 = marks[m1.key];
     var seen = !!(r1 && r1.lv > 0);
     var isKji = type === 'kji';
+    var isSemantic = (type !== 'kji' && type !== 'k2y');
     var itemDef = item[3], itemK = item[0], itemKanji = item[1], itemHasK = m1.hasK;
     /* 高分桶 (>=20) 与中分桶 (1..19) 分层收集，避免对全库 7500+ 词排序 */
     var high = [], mid = [], low = [];
@@ -1833,6 +1874,10 @@
       if (w[3] === itemDef) continue;   /* 释义相同则两项皆对 */
       if (w[0] === itemK) continue;   /* 读音相同 */
       if (itemHasK && w[1] === itemKanji) continue;   /* 表记相同 */
+      if (isSemantic) {
+        if (defsConflict(m1.defSegs, m2.defSegs)) continue;
+        if (m1.kanjiStr && m2.kanjiStr && m1.kanjiStr.length >= 2 && m1.kanjiStr === m2.kanjiStr) continue;
+      }
       var sc = confuseScoreMeta(m1, m2, isKji, l1, m2.lesson);
       var rm = marks[m2.key];
       if ((!!(rm && rm.lv > 0)) === seen) sc += 12;
@@ -2863,16 +2908,37 @@
     render();
   }
 
-  /* 取 n 个干扰项：按 keyFn 去重，排除与正确项同值者；pool 按 distractorWords 顺序取 */
-  function distractors(pool, item, keyFn, n) {
+  /* 取 n 个干扰项：按 keyFn 去重，排除与正确项同值者；语义题额外排除释义冲突与同汉字词干；pool 按 distractorWords 顺序取 */
+  function distractors(pool, item, keyFn, n, type) {
     var seen = {}, out = [], exclude = keyFn(item);
-    pool.forEach(function (x) {
-      if (out.length >= n || x === item) return;
+    var isSemantic = (type !== 'kji' && type !== 'k2y');
+    var m1 = isSemantic ? wordMetaOf(item, 0) : null;
+    var outMetas = [], fallback = [];
+    for (var i = 0; i < pool.length && out.length < n; i++) {
+      var x = pool[i];
+      if (x === item) continue;
       var k = keyFn(x);
-      if (k === exclude || seen[k]) return;
+      if (k === exclude || seen[k]) continue;
+      if (isSemantic) {
+        var m2 = wordMetaOf(x, 0);
+        if (defsConflict(m1.defSegs, m2.defSegs)) continue;
+        if (m1.kanjiStr && m2.kanjiStr && m1.kanjiStr.length >= 2 && m1.kanjiStr === m2.kanjiStr) continue;
+        var peerConflict = false;
+        for (var j = 0; j < outMetas.length; j++) {
+          if (defsConflict(outMetas[j].defSegs, m2.defSegs)) { peerConflict = true; break; }
+        }
+        if (peerConflict) { fallback.push(x); continue; }
+        outMetas.push(m2);
+      }
       seen[k] = 1;
       out.push(x);
-    });
+    }
+    for (var f = 0; f < fallback.length && out.length < n; f++) {
+      var fx = fallback[f], fk = keyFn(fx);
+      if (seen[fk]) continue;
+      seen[fk] = 1;
+      out.push(fx);
+    }
     return out;
   }
 
@@ -2886,20 +2952,20 @@
       return { type: type, item: item, opts: [], answer: -1, picked: null, correct: false, pro: null };
     }
     if (type === 'kji') {
-      dis = distractors(pool.filter(kanjiQuizOk), item, function (x) { return x[1]; }, disN)
+      dis = distractors(pool.filter(kanjiQuizOk), item, function (x) { return x[1]; }, disN, type)
         .map(function (x) { return x[1]; });
       opts = shuffle([item[1]].concat(dis));
       answer = opts.indexOf(item[1]);
     } else if (type === 'k2y') {
       /* 读音题干扰项不得与正确项同音 */
-      dis = distractors(pool, item, function (x) { return x[0]; }, disN)
+      dis = distractors(pool, item, function (x) { return x[0]; }, disN, type)
         .map(function (x) { return x[0]; });
       opts = shuffle([item[0]].concat(dis));
       answer = opts.indexOf(item[0]);
     } else {
       /* c2j 按读音去重；j2c / listen 按释义去重 */
       var keyFn = function (x) { return type === 'c2j' ? x[0] : x[3]; };
-      dis = distractors(pool, item, keyFn, disN);
+      dis = distractors(pool, item, keyFn, disN, type);
       opts = shuffle([item].concat(dis));
       opts.forEach(function (o, i) { if (o === item) answer = i; });
     }
