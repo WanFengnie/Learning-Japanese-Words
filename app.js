@@ -38,7 +38,7 @@
     { id: 'kji', label: '假名→汉字', hint: '看读音选正确汉字', needKanji: true },
     { id: 'inkana', label: '输入假名', hint: '看释义写出读音', needKanji: false, input: true }
   ];
-  var DEFAULT_QN = 20;               /* 每轮默认词数（每词遍历全部勾选题型） */
+  var DEFAULT_QN = 10;               /* 每轮默认词数（每词遍历全部勾选题型） */
   var QN_CHOICES = [10, 20, 30, 0];  /* 0 = 本课/本池全部词 */
 
   /* ---------- 间隔重复 ---------- */
@@ -73,7 +73,13 @@
         /* 输入假名题是否改为从平/片假名中点选（默认手写） */
         kanaBank: false,
         /* 题型默认全开；出题时自动跳过不可用题型 */
-        quizTypes: { j2c: true, c2j: true, listen: true, k2y: true, kji: true }
+        quizTypes: { j2c: true, c2j: true, listen: true, k2y: true, kji: true },
+        /* 做题口径：test = 测验（写入掌握度/错词本/复习计划）；practice = 练习（只给对错反馈） */
+        quizMode: 'test',
+        /* 词表遮罩：c = 隐藏中文，k = 隐藏假名（自测用） */
+        listMask: { c: false, k: false },
+        /* 单词卡每组词数：0 为整课 */
+        studyQn: 0
       }
     };
     try {
@@ -82,6 +88,7 @@
       var obj = JSON.parse(raw);
       var st = Object.assign({}, def.settings, obj.settings || {});
       st.quizTypes = Object.assign({}, def.settings.quizTypes, (obj.settings || {}).quizTypes || {});
+      st.listMask = Object.assign({}, def.settings.listMask, (obj.settings || {}).listMask || {});
       /* 旧默认阈值 2 迁移为 3（仅一次） */
       if (!(obj.settings || {}).proVer) {
         if (st.proNeed === 2) st.proNeed = PRO_NEED;
@@ -385,6 +392,7 @@
   }
   /* 测验/复习按词结算：本轮全部题型答完且无错才判掌握；中途答错即打回待巩固并安排轮内重现 */
   function quizSettle(sess, cur, ok) {
+    if (sess && sess.mode === 'practice') { practiceSettle(sess, cur, ok); return; }
     recordReviewTime(cur.item);
     if (cur.isRetry) {
       if (!ok) scheduleRetryQuestion(sess, cur);
@@ -416,6 +424,28 @@
       saveStore();
     }
     cur.pro = { ok: e.ok, need: total, promoted: false, left: Math.max(0, total - e.done) };
+  }
+  /* 练习模式结算：只给对错反馈。不写掌握度、错词本、到期计划，仅累计今日练习量 */
+  function practiceSettle(sess, cur, ok) {
+    if (cur.isRetry) {
+      if (!ok) scheduleRetryQuestion(sess, cur);
+      cur.retryOk = ok;
+      return;
+    }
+    var k = keyOf(cur.item);
+    var st = sess.stat || (sess.stat = {});
+    var e = st[k] || (st[k] = { ok: 0, wrong: 0, done: 0, maxEl: 0 });
+    var el = elapsedMs(cur.shownAt);
+    if (el > (e.maxEl || 0)) e.maxEl = el;
+    e.done++;
+    if (ok) e.ok++; else {
+      e.wrong++;
+      if (sess.wrong) sess.wrong.push({ lesson: cur.lesson, w: cur.item, type: cur.type });
+      scheduleRetryQuestion(sess, cur);   /* 答错的词本轮稍后再出现，仅限本轮 */
+    }
+    cur.pro = null;                       /* 练习不显示「本词题型 x/y」进度 */
+    bumpToday();                          /* 只计入练习量 */
+    saveStore();
   }
   /* ---------- 每课学习位置（翻到第几张） ---------- */
   function posOf(n) { return (store.pos && store.pos[n]) || null; }
@@ -863,6 +893,8 @@
     revCapBypass: false,  /* 临时突破今日复习上限 */
     revFiltersOpen: false,/* 课程/时间筛选面板是否展开 */
     quizOptsOpen: false,  /* 测验题型与词数设置面板是否展开 */
+    wlReveal: null,       /* 词表遮罩下临时揭示的行号 */
+    wlRevealLesson: null, /* 临时揭示所属课次（换课自动失效） */
     homePrefsOpen: false, /* 首页学习偏好设置是否展开 */
     reviewLesson: 0,      /* 课程范围：0 为全部课程，否则为课次 */
     reviewTime: 'all',    /* 最近变为已掌握的时间：all / 10 / 30 / 60 分钟 / today / custom */
@@ -986,10 +1018,11 @@
     }
   }
 
-  /* 课程学习二级子导航：单词卡 / 测验 / 词表 */
+  /* 课程学习二级子导航：单词卡 / 先看后测 / 测验 / 词表 */
   function lessonSubNav(active) {
     return '<div class="sub-nav">' +
       '<button data-mode="study" class="' + (active === 'study' ? 'on' : '') + '">单词卡</button>' +
+      '<button data-mode="loop" class="' + (active === 'loop' ? 'on' : '') + '">先看后测</button>' +
       '<button data-mode="quiz" class="' + (active === 'quiz' ? 'on' : '') + '">测验</button>' +
       '<button data-mode="list" class="' + (active === 'list' ? 'on' : '') + '">词表</button>' +
       '</div>';
@@ -1001,7 +1034,7 @@
     var pre = state.blind ? blindBarHtml() : '';
     if (state.query) { stage.innerHTML = pre + viewSearch(); return; }
     if (state.mode === 'study') { stage.innerHTML = pre + lessonSubNav('study') + viewStudy(); return; }
-    if (state.mode === 'quiz') { stage.innerHTML = pre + lessonSubNav('quiz') + viewQuiz(); return; }
+    if (state.mode === 'quiz') { stage.innerHTML = pre + lessonSubNav(state.looping ? 'loop' : 'quiz') + viewQuiz(); return; }
     if (state.mode === 'list') { stage.innerHTML = pre + lessonSubNav('list') + viewList(); return; }
     if (state.mode === 'special') { stage.innerHTML = pre + viewSpecial(); return; }
     if (state.mode === 'review') {
@@ -1061,7 +1094,8 @@
       '</div>' +
       '<div class="task-row">' +
       '<div class="task-info"><b>3. 课程学习</b><span>当前课次：第 ' + curLesson + ' 课' + curMeta + '</span></div>' +
-      '<div class="task-btns"><button class="btn" data-lesson="' + curLesson + '" data-mode="study">单词卡</button>' +
+      '<div class="task-btns"><button class="btn primary" data-lesson="' + curLesson + '" data-mode="loop">先看后测</button>' +
+      '<button class="btn" data-lesson="' + curLesson + '" data-mode="study">单词卡</button>' +
       '<button class="btn" data-lesson="' + curLesson + '" data-mode="quiz">测验</button></div>' +
       '</div></div></div>' +
       '<div class="panel"><h3>课程进度<em>' + esc(book.name) + '</em></h3><div class="heat">' + heat + '</div></div>' +
@@ -1112,7 +1146,7 @@
         for (var j = segs[gi].from; j < segs[gi].to; j++) allow[j] = 1;
       });
     }
-    var sig = state.lesson + '|' + (store.settings.showPro ? 1 : 0) + '|' + (sel ? sel.join(',') : 'all');
+    var sig = state.lesson + '|' + (store.settings.showPro ? 1 : 0) + '|' + (sel ? sel.join(',') : 'all') + '|' + deckCap();
     if (state.deckSig !== sig) {
       state.deckSig = sig;
       state.deckLesson = state.lesson;
@@ -1122,11 +1156,26 @@
         return store.settings.showPro || lvOf(list[i]) < LV_MAX;
       });
       if (store.settings.shuffle) shuffle(state.deck);
+      /* 每组词数：0 为整课 */
+      var cap = deckCap();
+      if (cap) state.deck = state.deck.slice(0, cap);
       /* 选定生词表时从该范围第一张开始 */
       state.idx = sel ? 0 : resumeIdx(list);
       state.flipped = false;
       savePos();   /* 序号变化后同步保存位置 */
     }
+  }
+  /* 卡片每组词数：0 为整课 */
+  function deckCap() {
+    var n = store.settings.studyQn;
+    return (n === 0 || n === undefined || n === null) ? 0 : n;
+  }
+  function deckQnSeg() {
+    var cap = deckCap();
+    return '<div class="seg qn-seg">' + [10, 20, 0].map(function (n) {
+      var on = n === 0 ? !cap : cap === n;
+      return '<button data-dqn="' + n + '" class="' + (on ? 'on' : '') + '">' + (n === 0 ? '整课' : n + ' 个') + '</button>';
+    }).join('') + '</div>';
   }
 
   /* 复习统计：选定课次时只统计该课，否则为全局统计 */
@@ -1635,7 +1684,11 @@
       '</div></div>';
 
     var segBar = (!isReview && segsOf(state.lesson).length) ? segChips(state.lesson) : '';
-    return '<div class="study">' + (isReview ? revTabs(isPro ? 'pro' : 'due') + revModeBar('card') : '') + segBar + head +
+    var deckBar = (!isReview && cards.length > 1)
+      ? '<div class="deck-bar"><span class="deck-lbl">每组</span>' + deckQnSeg() +
+        '<button class="btn" id="deckQuizBtn">测这批 ' + cards.length + ' 个</button></div>'
+      : '';
+    return '<div class="study">' + (isReview ? revTabs(isPro ? 'pro' : 'due') + revModeBar('card') : '') + segBar + head + deckBar +
       '<div class="card-scene">' +
       '<button class="arrow card-nav prev" id="prevBtn"' + (state.idx === 0 ? ' disabled' : '') + '>‹</button>' +
       '<div class="card ' + (state.flipped ? 'flipped' : '') + '" id="theCard">' +
@@ -2293,6 +2346,22 @@
     if (t.inkana === undefined) t.inkana = true;
     return t;
   }
+  /* 做题口径：test 测验（写记录）/ practice 练习（只反馈，不写记录） */
+  function quizMode() { return store.settings.quizMode === 'practice' ? 'practice' : 'test'; }
+  function isPractice() { return quizMode() === 'practice'; }
+  /* 做题页顶部的「测验 / 练习」切换条 */
+  function quizModeBar() {
+    var p = isPractice();
+    return '<div class="qmode-bar">' +
+      '<div class="seg qmode-seg">' +
+      '<button data-qmode="test" class="' + (p ? '' : 'on') + '">测验</button>' +
+      '<button data-qmode="practice" class="' + (p ? 'on' : '') + '">练习</button>' +
+      '</div>' +
+      '<span class="qmode-tip">' + (p
+        ? '练习：只判对错，不写掌握度、错词本与复习计划'
+        : '测验：答完会写入掌握度与复习计划') + '</span>' +
+      '</div>';
+  }
   /* 每轮词数：0 为全部，不超过池大小 */
   function quizQnCap() {
     var n = store.settings.quizQn;
@@ -2499,11 +2568,14 @@
       state.quiz = buildQuiz(state.lesson);
     }
     var q = state.quiz;
+    if (q.warm && q.warm.i < q.warm.words.length) return warmView(q);
 
     var onMap = quizOn(), usableNow = availTypes(state.lesson, sel);
     var usableIds = usableNow.map(function (t) { return t.id; });
     var effId = usableNow.filter(function (t) { return onMap[t.id]; }).length ? null : (usableNow[0] || {}).id;
     var chips = quizSettingsFold(usableIds, state.lesson, effId, segBar, '');
+    var mbar = quizModeBar();
+    var prac = q.mode === 'practice';
 
     if (q.i >= q.qs.length) {
       var rate = Math.round((q.score / q.qs.length) * 100);
@@ -2518,15 +2590,17 @@
         return '<span class="qb-item ' + (b.ok === b.n ? 'ok' : (b.ok === 0 ? 'no' : '')) + '">' +
           typeMeta(id).label + ' <b>' + b.ok + '</b>/' + b.n + '</span>';
       }).join('');
-      return '<div class="quiz">' + chips + '<div class="q-card result">' +
+      return '<div class="quiz">' + mbar + chips + '<div class="q-card result">' +
         '<div class="score">' + q.score + '<small> / ' + q.qs.length + '</small></div>' +
-        '<p>' + (rate >= 90 ? '正确率较高，可以进入下一课。' : rate >= 70 ? '基本掌握，部分错题仍需复习。' : '正确率偏低，可先用卡片模式过一遍。') +
+        '<p>' + (prac
+          ? '本轮为练习，没有写入任何记录；觉得有把握了，切到「测验」再做一轮。'
+          : (rate >= 90 ? '正确率较高，可以进入下一课。' : rate >= 70 ? '基本掌握，部分错题仍需复习。' : '正确率偏低，可先用卡片模式或练习模式过一遍。')) +
         (q.proCount ? '<br>本轮新掌握 <b>' + q.proCount + '</b> 个词，此后仅在复习中出现。' : '') + '</p>' +
         '<div class="q-break">' + brkHtml + '</div>' +
         wrongListHtml(q.wrong) +
         '<div class="continue-row" style="justify-content:center;margin-top:22px">' +
         (q.wrong && q.wrong.length ? '<button class="btn primary" id="retryWrong">重练这 ' + q.wrong.length + ' 个错题</button>' : '') +
-        '<button class="btn' + (q.wrong && q.wrong.length ? '' : ' primary') + '" id="quizAgain">再测一次</button>' +
+        '<button class="btn' + (q.wrong && q.wrong.length ? '' : ' primary') + '" id="quizAgain">再' + (prac ? '练' : '测') + '一次</button>' +
         '<button class="btn" data-lesson="' + state.lesson + '" data-mode="study">回到卡片</button>' +
         '<button class="btn" data-mode="review" data-scope="due">复习错词</button>' +
         '</div></div></div>';
@@ -2543,8 +2617,8 @@
     return '<div class="quiz">' +
       '<div class="quiz-head">' +
       '<span>第 ' + state.lesson + ' 课' + segLabel(state.lesson, sel) + ' · 第 ' + (q.i + 1) + ' / ' + q.qs.length + ' 题</span>' +
-      '<span class="q-badge">' + tm.label + (cur.isRetry ? ' · 轮内巩固' : '') + '</span>' +
-      '</div>' + chips +
+      '<span class="q-badge">' + (prac ? '练习' : '测验') + ' · ' + tm.label + (cur.isRetry ? ' · 轮内巩固' : '') + '</span>' +
+      '</div>' + mbar + chips +
       '<div class="q-card">' +
       prompt +
       (tip ? '<div class="q-tip">' + tip + '</div>' : '') +
@@ -2553,8 +2627,9 @@
       (revealed ? (cur.isRetry
         ? (cur.correct ? '轮内巩固通过' : '正确答案：' + esc(answerText(cur)) + '（稍后将继续巩固）')
         : (cur.correct
-          ? '正确' + (cur.pro ? ' · 本词题型 ' + cur.pro.ok + '/' + cur.pro.need +
-            (cur.pro.promoted ? '，全部答对，已掌握' : (cur.pro.left ? '（还剩 ' + cur.pro.left + ' 题）' : '，本轮未全对，留在待巩固')) : '')
+          ? '正确' + (prac ? ' · 练习不计记录'
+            : (cur.pro ? ' · 本词题型 ' + cur.pro.ok + '/' + cur.pro.need +
+              (cur.pro.promoted ? '，全部答对，已掌握' : (cur.pro.left ? '（还剩 ' + cur.pro.left + ' 题）' : '，本轮未全对，留在待巩固')) : ''))
           : '正确答案：' + esc(answerText(cur)))) : '') +
       '</div>' +
       (revealed ? '<button class="btn dark" id="quizNext">下一题</button>'
@@ -3023,8 +3098,76 @@
     spokenKey = '';   /* 新一轮重置自动朗读标记 */
     return {
       lesson: lesson, sig: sel ? sel.join(',') : 'all', sel: sel, qs: qs, i: 0, score: 0,
-      proCount: 0, wrong: [], fixed: false, stat: {}, total: wordTotals(qs)
+      mode: quizMode(), proCount: 0, wrong: [], fixed: false, stat: {}, total: wordTotals(qs)
     };
+  }
+  /* 先看后测：同一轮里先极简速览一批词，再无缝进入这批词的测验 */
+  function buildLoopQuiz(lesson) {
+    var sel = segSel(lesson);
+    var pool = quizPool(lesson, sel);
+    var types = activeTypes(lesson, sel);
+    var fresh = [], rest = [];
+    pool.forEach(function (w) {
+      var m = recOf(w);
+      if (!m || !m.learnedAt) fresh.push(w); else rest.push(w);
+    });
+    var words = shuffle(fresh).concat(shuffle(rest)).slice(0, quizQn(pool.length));
+    var qs = composeQuiz(words, types, distractorWords, function () { return lesson; });
+    spokenKey = '';
+    return {
+      lesson: lesson, sig: sel ? sel.join(',') : 'all', sel: sel, qs: qs, i: 0, score: 0,
+      mode: quizMode(), proCount: 0, wrong: [], fixed: true, stat: {}, total: wordTotals(qs),
+      warm: { i: 0, words: words, sig: Date.now() }
+    };
+  }
+  /* 速览卡：只露假名、汉字与一个核心义，不显示词性、例句 */
+  function warmView(q) {
+    var ws = q.warm.words, i = q.warm.i, w = ws[i];
+    var kana = esc(w[0]), kanji = (w[1] && w[1] !== w[0]) ? esc(w[1]) : '';
+    var mean = esc((w[3] || '').split(/[；;]/)[0]);
+    if (kanji === mean) kanji = '';   /* 汉字与词义相同就不重复显示 */
+    var pct = Math.round((i / ws.length) * 100);
+    return '<div class="quiz">' +
+      '<div class="quiz-head"><span>第 ' + q.lesson + ' 课 · 先看后测 · 第 ' + (i + 1) + ' / ' + ws.length + ' 个词</span>' +
+      '<span class="q-badge">速览</span></div>' +
+      '<div class="warm-track"><em style="width:' + pct + '%"></em></div>' +
+      '<div class="warm-card">' +
+      '<div class="warm-kana">' + kana + '</div>' +
+      (kanji ? '<div class="warm-kanji">' + kanji + '</div>' : '') +
+      '<div class="warm-mean">' + mean + '</div>' +
+      '<button class="warm-say" id="warmSay" title="再听一遍">听一遍</button>' +
+      '</div>' +
+      '<div class="warm-foot">' +
+      '<button class="btn" id="warmSkip">直接做题</button>' +
+      '<button class="btn primary" id="warmNext">' + (i + 1 >= ws.length ? '开始做题' : '下一个') + '</button>' +
+      '</div>' +
+      '<div class="kbd-hint"><kbd>空格</kbd> 下一个 · 看完这 ' + ws.length + ' 个词立刻进测验</div>' +
+      '</div>';
+  }
+  /* 速览推进：n 步；走完即无缝切到做题 */
+  function warmStep(n) {
+    var q = state.quiz;
+    if (!q || !q.warm) return;
+    q.warm.i = Math.min(q.warm.i + n, q.warm.words.length);
+    render();
+  }
+  /* 单词卡「测这批」：用当前卡片队列直接组一轮题 */
+  function quizFromDeck() {
+    if (!state.lesson) return;
+    var list = DATA[state.lesson] || [];
+    var words = state.deck.map(function (i) { return list[i]; }).filter(Boolean);
+    if (!words.length) { toast('当前这组没有可测的词'); return; }
+    var types = activeTypesByWords(words);
+    var qs = composeQuiz(words, types, distractorWords, function () { return state.lesson; });
+    spokenKey = '';
+    state.quiz = {
+      lesson: state.lesson, sig: 'deck', sel: segSel(state.lesson), qs: qs, i: 0, score: 0,
+      mode: quizMode(), proCount: 0, wrong: [], fixed: true, stat: {}, total: wordTotals(qs)
+    };
+    state.looping = false;
+    if (state.mode === 'study') savePos();
+    state.mode = 'quiz';
+    render();
   }
   /* 错题重练：以答错的词组卷，题型沿用当前开关 */
   function buildWrongQuiz(cards) {
@@ -3057,6 +3200,12 @@
   }
 
   /* ---------- 词表 ---------- */
+  /* 词表遮罩：c 隐藏中文、k 隐藏假名；用于做题前自己过一遍 */
+  function listMask() {
+    var m = store.settings.listMask;
+    if (!m) { m = { c: false, k: false }; store.settings.listMask = m; }
+    return m;
+  }
   function viewList() {
     if (!state.lesson) return '<div class="empty"><b>请先选择一课</b></div>';
     var list = DATA[state.lesson] || [];
@@ -3066,9 +3215,14 @@
     function rowHtml(w, i) {
       var lv = lvOf(w);
       var hasKanji = w[1] && w[1] !== w[0];
-      return '<div class="wl-row" data-word="' + i + '">' +
+      var mk = listMask();
+      var cls = 'wl-row';
+      if (mk.c) cls += ' mask-mean';
+      if (mk.k) cls += ' mask-read';
+      if (state.wlReveal === i && state.wlRevealLesson === state.lesson) cls += ' revealed';
+      return '<div class="' + cls + '" data-word="' + i + '">' +
         '<span class="wl-idx">' + (i + 1) + '</span>' +
-        '<span class="wl-main"><span class="wl-kana">' + esc(w[0]) + (hasKanji ? '<em>' + esc(w[1]) + '</em>' : '') + '</span>' +
+        '<span class="wl-main"><span class="wl-kana"><span class="wl-read">' + esc(w[0]) + '</span>' + (hasKanji ? '<em>' + esc(w[1]) + '</em>' : '') + '</span>' +
         '<div class="wl-mean">' + esc(w[3]) + '</div></span>' +
         '<span class="wl-pos">' + esc(w[2] || '') + '</span>' +
         (lv >= LV_MAX ? '<span class="wl-pro" title="掌握度满 ' + proNeed() + ' 分，仅在复习中复习">掌握</span>' : '') +
@@ -3099,11 +3253,15 @@
     }
 
     var shown = sel ? segWords(state.lesson, sel).length : list.length;
+    var mk = listMask();
     return '<div class="study">' + segChips(state.lesson) +
       '<div class="study-head list-head"><div class="prog"><div class="prog-top"><b>第 ' + state.lesson + ' 课 · ' + esc(META[state.lesson] || '') + '</b></div></div>' +
       '<div class="toggles"><span class="head-cnt">' + shown + ' 词' +
       (stl.pro ? ' · 掌握 ' + stl.pro : '') + (sel ? ' · 全课 ' + list.length : '') + '</span>' +
+      '<button class="chip ' + (mk.c ? 'on' : '') + '" data-mask="c">隐藏中文</button>' +
+      '<button class="chip ' + (mk.k ? 'on' : '') + '" data-mask="k">隐藏假名</button>' +
       '<button class="btn" id="blindListBtn" style="height:28px;padding:0 10px;font-size:11.5px">盲听连播</button></div></div>' +
+      ((mk.c || mk.k) ? '<p class="wl-mask-tip">遮罩已开：先自己回想，悬停或用手指点一行可就地揭开。</p>' : '') +
       '<div class="word-list">' + rows + '</div></div>';
   }
 
@@ -3756,8 +3914,12 @@
     state.deckSig = null;
     state.quiz = null;
     state.flipped = false;           /* 位置由 ensureDeck 按存档恢复 */
+    var wantLoop = mode === 'loop';
+    if (mode) state.looping = wantLoop;
     state.mode = mode || (state.mode === 'home' ? 'study' : state.mode);
+    if (state.mode === 'loop') state.mode = 'quiz';
     if (state.mode === 'home') state.mode = 'study';
+    if (wantLoop) state.quiz = buildLoopQuiz(n);
     closeMenu();
     render();
   }
@@ -3926,6 +4088,14 @@
     }
     var q = activeQuizSess();
     if (!q || !q.qs) return;
+    if (q.warm && q.warm.i < q.warm.words.length) {
+      var ww = q.warm.words[q.warm.i];
+      var wk = 'warm|' + q.warm.sig + '|' + q.warm.i;
+      if (spokenKey === wk) return;
+      spokenKey = wk;
+      setTimeout(function () { if (ww) speak(ww[0]); }, 140);
+      return;
+    }
     var cur = ensureQuestion(q.qs[q.i]);
     if (!cur) return;
     var answered = cur.picked !== null && cur.picked !== undefined;
@@ -4193,7 +4363,8 @@
         state.reviewDeck = null; state.rquiz = null;
         state.idx = 0; state.flipped = false;
       }
-      if (m === 'quiz' && state.lesson) state.quiz = buildQuiz(state.lesson);
+      if (m === 'quiz' && state.lesson) { state.quiz = buildQuiz(state.lesson); state.looping = false; }
+      if (m === 'loop' && state.lesson) { state.quiz = buildLoopQuiz(state.lesson); state.looping = true; }
       if (m === 'study' && state.lesson) {
         /* 切回学习时按最新掌握状态重建队列并恢复位置 */
         state.flipped = false;
@@ -4202,7 +4373,7 @@
       }
       state.query = '';
       $('#searchInput').value = '';
-      state.mode = m;
+      state.mode = (m === 'loop' ? 'quiz' : m);
       render();
       return;
     }
@@ -4241,6 +4412,20 @@
       render();
       return;
     }
+    /* 卡片每组词数 */
+    var dqn = t.closest('[data-dqn]');
+    if (dqn) {
+      store.settings.studyQn = +dqn.dataset.dqn;
+      saveStore();
+      state.deckSig = null;
+      state.idx = 0;
+      state.flipped = false;
+      if (store.pos) delete store.pos[state.lesson];
+      saveStore();
+      render();
+      return;
+    }
+    if (t.closest('#deckQuizBtn')) { quizFromDeck(); return; }
     if (t.closest('#optKjBtn')) {
       store.settings.optKanji = !store.settings.optKanji;
       saveStore();
@@ -4390,6 +4575,15 @@
       return;
     }
 
+    /* 先看后测：速览阶段 */
+    if (t.closest('#warmNext')) { warmStep(1); return; }
+    if (t.closest('#warmSkip')) { warmStep(9999); return; }
+    if (t.closest('#warmSay')) {
+      var wq = state.quiz;
+      if (wq && wq.warm && wq.warm.words[wq.warm.i]) speak(wq.warm.words[wq.warm.i][0]);
+      return;
+    }
+
     /* 测验 / 复习做题 */
     if (t.closest('#kanaSubmit')) { submitKana(); return; }
     var opt = t.closest('[data-opt]');
@@ -4424,6 +4618,7 @@
     }
     if (t.closest('#quizAgain')) {
       state.quiz = buildQuiz(state.lesson);
+      state.looping = false;
       render();
       return;
     }
@@ -4433,10 +4628,24 @@
       if (wsess && wsess.wrong && wsess.wrong.length) {
         var nq = buildWrongQuiz(wsess.wrong);
         nq.scope = state.mode === 'review' ? (wsess.scope || state.reviewScope) : null;
+        nq.mode = wsess.mode || 'test';        /* 沿用本轮口径 */
         if (state.mode === 'review') state.rquiz = nq;
         else state.quiz = nq;
       }
       render();
+      return;
+    }
+    /* 测验 / 练习 切换：从下一题起生效，本轮进度保留 */
+    var qmBtn = t.closest('[data-qmode]');
+    if (qmBtn) {
+      var mv = qmBtn.dataset.qmode === 'practice' ? 'practice' : 'test';
+      if (quizMode() !== mv) {
+        store.settings.quizMode = mv;
+        saveStore();
+        if (state.quiz) state.quiz.mode = mv;   /* 同一轮内切换也即时改口径 */
+        toast(mv === 'practice' ? '已切换为练习：不写掌握度、错词本与复习计划' : '已切换为测验：之后的题会写入记录');
+        render();
+      }
       return;
     }
     /* 每轮词数变化后重新组卷 */
@@ -4505,11 +4714,32 @@
       return;
     }
 
-    /* 词表行 */
+    /* 词表遮罩开关 */
+    var maskBtn = t.closest('[data-mask]');
+    if (maskBtn) {
+      var mk = listMask();
+      mk[maskBtn.dataset.mask === 'k' ? 'k' : 'c'] = !mk[maskBtn.dataset.mask === 'k' ? 'k' : 'c'];
+      state.wlReveal = null; state.wlRevealLesson = null;
+      saveStore();
+      render();
+      return;
+    }
+
+    /* 词表行：遮罩开启时先揭开该行，再点才朗读 */
     var row = t.closest('#stage .wl-row[data-word]');
     if (row) {
       var wl = DATA[state.lesson] || [];
-      var ww = wl[+row.dataset.word];
+      var wi = +row.dataset.word;
+      var ww = wl[wi];
+      var mkOn = listMask();
+      var masked = mkOn.c || mkOn.k;
+      var shown = state.wlReveal === wi && state.wlRevealLesson === state.lesson;
+      if (masked && !shown) {
+        state.wlReveal = wi; state.wlRevealLesson = state.lesson;
+        if (ww) speak(ww[0]);
+        render();
+        return;
+      }
       if (ww) speak(ww[0]);
       return;
     }
@@ -5054,6 +5284,16 @@
       }
     }
     if (state.mode === 'quiz' || (state.mode === 'review' && state.reviewPhase === 'quiz')) {
+      /* 先看后测：速览阶段只响应推进 */
+      if (state.mode === 'quiz' && state.quiz && state.quiz.warm && state.quiz.warm.i < state.quiz.warm.words.length) {
+        if (e.code === 'Space' || e.key === 'Enter') { e.preventDefault(); warmStep(1); return; }
+        if (e.key === 'Escape') { e.preventDefault(); warmStep(9999); return; }
+        if (e.key.toLowerCase() === 's' || e.key.toLowerCase() === 'r') {
+          var ww2 = state.quiz.warm.words[state.quiz.warm.i];
+          if (ww2) speak(ww2[0]);
+        }
+        return;
+      }
       if (e.key === 'Enter') {
         /* 点选模式下 Enter 同样提交 */
         if (document.getElementById('kanaInput') && !document.getElementById('quizNext')) {
